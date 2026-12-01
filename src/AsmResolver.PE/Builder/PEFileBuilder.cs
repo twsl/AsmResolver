@@ -24,19 +24,38 @@ namespace AsmResolver.PE.Builder
     public abstract class PEFileBuilder<TContext> : IPEFileBuilder
         where TContext : PEFileBuilderContext
     {
+        /// <summary>
+        /// Gets or sets the callbacks used by this builder.
+        /// </summary>
+        public WriterOptions<PEFileBuildWriterContext<TContext>> Options { get; set; } = new();
+
+        /// <summary>Gets or sets the serialization callbacks assigned to each constructed PE file.</summary>
+        public WriterOptions<PEFileWriterContext> WriteOptions { get; set; } = new();
+
         /// <inheritdoc />
         public virtual PEFile CreateFile(PEImage image)
         {
-            var peFile = new PEFile();
+            var peFile = new PEFile { WriteOptions = WriteOptions };
             var context = CreateContext(image);
 
-            CreateDataDirectoryBuffers(context);
+            var options = Options;
+            var writerContext = new PEFileBuildWriterContext<TContext>(context, peFile);
+            options.Notify(WriterOperation.CreateFile, true, writerContext);
 
+            options.Notify(WriterOperation.BuildDataDirectories, true, writerContext);
+            CreateDataDirectoryBuffers(context);
+            options.Notify(WriterOperation.BuildDataDirectories, false, writerContext);
+
+            options.Notify(WriterOperation.CreateSections, true, writerContext);
             foreach (var section in CreateSections(context))
                 peFile.Sections.Add(section);
+            options.Notify(WriterOperation.CreateSections, false, writerContext);
 
+            options.Notify(WriterOperation.ComputeHeaders, true, writerContext);
             ComputeHeaderFields(context, peFile);
+            options.Notify(WriterOperation.ComputeHeaders, false, writerContext);
 
+            options.Notify(WriterOperation.CreateFile, false, writerContext);
             return peFile;
         }
 

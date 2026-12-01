@@ -68,63 +68,113 @@ namespace AsmResolver.DotNet.Builder
             set;
         }
 
+        /// <summary>
+        /// Gets or sets the callbacks used by this builder.
+        /// </summary>
+        public WriterOptions<DotNetDirectoryWriterContext> Options { get; set; } = new();
+
+        /// <summary>Gets or sets the callbacks used for individual method bodies.</summary>
+        public WriterOptions<MethodBodyWriterContext> MethodBodyOptions { get; set; } = new();
+
         /// <inheritdoc />
         public virtual DotNetDirectoryBuildResult CreateDotNetDirectory(
             ModuleDefinition module,
             INativeSymbolsProvider symbolsProvider,
             IErrorListener errorListener)
         {
+            var options = Options;
+            var context = new DotNetDirectoryWriterContext(module, null, null);
+            options.Notify(WriterOperation.CreateDotNetDirectory, true, context);
+
             // Find all members in the module.
+            options.Notify(WriterOperation.DiscoverMembers, true, context);
             var discoveryResult = DiscoverMemberDefinitionsInModule(module);
+            context = new DotNetDirectoryWriterContext(module, null, null, discoveryResult);
+            options.Notify(WriterOperation.DiscoverMembers, false, context);
 
             // Creat new .NET dir buffer.
+            options.Notify(WriterOperation.CreateDirectoryBuffer, true, context);
             var buffer = CreateDotNetDirectoryBuffer(module, symbolsProvider, errorListener);
+            buffer.MethodBodyOptions = MethodBodyOptions;
+            context = new DotNetDirectoryWriterContext(module, buffer, null, discoveryResult);
+            options.Notify(WriterOperation.CreateDirectoryBuffer, false, context);
+            options.Notify(WriterOperation.DefineModule, true, context);
             buffer.DefineModule(module);
+            options.Notify(WriterOperation.DefineModule, false, context);
 
             // When specified, import existing AssemblyRef, ModuleRef, TypeRef and MemberRef prior to adding any other
             // member reference or definition, to ensure that they are assigned their original RIDs.
+            options.Notify(WriterOperation.ImportBasicTables, true, context);
             ImportBasicTablesIfSpecified(module, buffer);
+            options.Notify(WriterOperation.ImportBasicTables, false, context);
 
             // Define all types defined in the module.
+            options.Notify(WriterOperation.DefineTypes, true, context);
             buffer.DefineTypes(discoveryResult.Types);
+            options.Notify(WriterOperation.DefineTypes, false, context);
 
             // All types defs and refs are added to the buffer at this point. We can therefore safely start adding
             // TypeSpecs if they need to be preserved:
+            options.Notify(WriterOperation.ImportTypeSpecs, true, context);
             ImportTypeSpecsIfSpecified(module, buffer);
+            options.Notify(WriterOperation.ImportTypeSpecs, false, context);
 
             // We need to define method definitions before member references, since member references can have method
             // definitions in their parent.
+            options.Notify(WriterOperation.DefineMethods, true, context);
             buffer.DefineMethods(
                 discoveryResult.Methods,
                 (MetadataBuilderFlags & MetadataBuilderFlags.NoMemberSignatureVerification) == 0
             );
+            options.Notify(WriterOperation.DefineMethods, false, context);
+            options.Notify(WriterOperation.ImportMemberRefs, true, context);
             ImportMemberRefsIfSpecified(module, buffer);
+            options.Notify(WriterOperation.ImportMemberRefs, false, context);
 
             // Define all remaining members in the added types.
+            options.Notify(WriterOperation.DefineFields, true, context);
             buffer.DefineFields(discoveryResult.Fields);
+            options.Notify(WriterOperation.DefineFields, false, context);
+            options.Notify(WriterOperation.DefineProperties, true, context);
             buffer.DefineProperties(discoveryResult.Properties);
+            options.Notify(WriterOperation.DefineProperties, false, context);
+            options.Notify(WriterOperation.DefineEvents, true, context);
             buffer.DefineEvents(discoveryResult.Events);
+            options.Notify(WriterOperation.DefineEvents, false, context);
+            options.Notify(WriterOperation.DefineParameters, true, context);
             buffer.DefineParameters(discoveryResult.Parameters);
+            options.Notify(WriterOperation.DefineParameters, false, context);
 
             // Import remaining preservable tables (Type specs, method specs, signatures etc).
             // We do this before finalizing any member to ensure that they are assigned their original RIDs.
+            options.Notify(WriterOperation.ImportRemainingTables, true, context);
             ImportRemainingTablesIfSpecified(module, buffer);
+            options.Notify(WriterOperation.ImportRemainingTables, false, context);
 
             // Finalize member definitions.
+            options.Notify(WriterOperation.FinalizeTypes, true, context);
             buffer.FinalizeTypes();
+            options.Notify(WriterOperation.FinalizeTypes, false, context);
 
             // If module is the manifest module, include the assembly definition.
+            options.Notify(WriterOperation.DefineAssembly, true, context);
             if (module.Assembly?.ManifestModule == module)
                 buffer.DefineAssembly(module.Assembly);
+            options.Notify(WriterOperation.DefineAssembly, false, context);
 
             // Add resources (if any).
+            options.Notify(WriterOperation.DefineResources, true, context);
             buffer.DefineManifestResources(
                 module.Resources,
                 (MetadataBuilderFlags & MetadataBuilderFlags.NoResourceDataDeduplication) == 0);
+            options.Notify(WriterOperation.DefineResources, false, context);
 
             // Finalize module.
+            options.Notify(WriterOperation.FinalizeModule, true, context);
             buffer.FinalizeModule(module);
+            options.Notify(WriterOperation.FinalizeModule, false, context);
 
+            options.Notify(WriterOperation.ReserveStrongName, true, context);
             // Delay sign when necessary.
             if (StrongNamePrivateKey is not null)
                 buffer.StrongNameSize = StrongNamePrivateKey.Modulus.Length;
@@ -133,7 +183,14 @@ namespace AsmResolver.DotNet.Builder
             else if ((module.Attributes & DotNetDirectoryFlags.StrongNameSigned) != 0)
                 buffer.StrongNameSize = 0x80;
 
+            options.Notify(WriterOperation.ReserveStrongName, false, context);
+
+            options.Notify(WriterOperation.MaterializeDirectory, true, context);
             var result = buffer.CreateDirectory();
+            context = new DotNetDirectoryWriterContext(module, buffer, result, discoveryResult);
+            options.Notify(WriterOperation.MaterializeDirectory, false, context);
+
+            options.Notify(WriterOperation.FinalizeMetadataStreams, true, context);
 
             // If we need to preserve streams or stream order, apply the shifts accordingly.
             if (module is SerializedModuleDefinition serializedModule
@@ -148,6 +205,8 @@ namespace AsmResolver.DotNet.Builder
                 result.Directory.Metadata.GetStream<TablesStream>().ForceLargeColumns = true;
             }
 
+            options.Notify(WriterOperation.FinalizeMetadataStreams, false, context);
+            options.Notify(WriterOperation.CreateDotNetDirectory, false, context);
             return result;
         }
 
@@ -171,7 +230,12 @@ namespace AsmResolver.DotNet.Builder
             return MemberDiscoverer.DiscoverMembersInModule(module, discoveryFlags);
         }
 
-        private DotNetDirectoryBuffer CreateDotNetDirectoryBuffer(
+        /// <summary>Creates the working buffer for the .NET directory.</summary>
+        /// <param name="module">The input module.</param>
+        /// <param name="symbolsProvider">The native symbol provider.</param>
+        /// <param name="errorListener">The diagnostic listener.</param>
+        /// <returns>The working directory buffer.</returns>
+        protected virtual DotNetDirectoryBuffer CreateDotNetDirectoryBuffer(
             ModuleDefinition module,
             INativeSymbolsProvider symbolsProvider,
             IErrorListener errorListener)
@@ -180,7 +244,10 @@ namespace AsmResolver.DotNet.Builder
             return new DotNetDirectoryBuffer(module, MethodBodySerializer, symbolsProvider, metadataBuffer, errorListener);
         }
 
-        private IMetadataBuffer CreateMetadataBuffer(ModuleDefinition module)
+        /// <summary>Creates the working buffer for metadata tables and heaps.</summary>
+        /// <param name="module">The input module.</param>
+        /// <returns>The working metadata buffer.</returns>
+        protected virtual IMetadataBuffer CreateMetadataBuffer(ModuleDefinition module)
         {
             var metadataBuffer = new MetadataBuffer(module.RuntimeVersion)
             {

@@ -340,3 +340,52 @@ if (!result.HasFailed)
     file.Write("output.exe");
 }
 ```
+
+
+## Writer callbacks
+
+Configure each builder independently with its `Options` property. Subscribe to
+`BeforeOperation` or `AfterOperation` and select the operations you need. The
+callback context gives access to the working objects at that stage.
+
+```csharp
+var directoryFactory = new DotNetDirectoryFactory();
+var imageBuilder = new ManagedPEImageBuilder(directoryFactory);
+var fileBuilder = new ManagedPEFileBuilder();
+
+fileBuilder.Options.AfterOperation += (operation, context) =>
+{
+    if (operation == WriterOperation.CreateSections)
+        context.File.Sections[0].Name = ".custom";
+};
+
+var writeOptions = new WriterOptions<PEFileWriterContext>();
+writeOptions.AfterOperation += (operation, context) =>
+{
+    if (operation == WriterOperation.Layout)
+        Console.WriteLine(context.File.Sections[0].Rva);
+};
+
+module.Write(outputStream, imageBuilder, fileBuilder, writeOptions);
+```
+
+- Use the directory factory's options for discovery, table definition and
+  finalization, resources, and metadata stream materialization. Use
+  `MethodBodyOptions` to access the assigned token and change the emitted row
+  for an individual method. Preserve token identities and table relationships
+  once other references have been encoded.
+- Use the image builder's options to modify the in-progress image or inspect
+  the final token mapping. Directory and image context values become available
+  as those objects are constructed.
+- Add or resize sections after `CreateSections` on the file builder, before it
+  computes headers and directory RVAs. At the final `Layout` callback during
+  serialization, keep segment sizes and alignments fixed. Serialization hooks
+  expose the writer and, for individual section operations, the section index.
+- Use `StrongNameSigner.Options` to run a callback before hashing or after
+  signing a serialized image. Call the signer after any edits to the bytes
+  covered by the signature.
+
+Callbacks run synchronously in registration order. An after callback runs when
+its operation completes. Exceptions inside image construction are reported to
+its diagnostic listener. Keep mutable callback state scoped to a single write
+when reusing builders.
