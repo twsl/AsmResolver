@@ -8,6 +8,7 @@ using System.IO;
 using AsmResolver.DotNet.Builder;
 using AsmResolver.PE.Builder;
 using AsmResolver.PE.File;
+using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AsmResolver.PE.Win32Resources;
 using Xunit;
@@ -254,5 +255,43 @@ public class WriterHooksTest
 
         Assert.True(methods > 0);
         Assert.Equal(new[] { "allocated", "materialized" }, stages);
+    }
+
+    [Fact]
+    public void PortablePdbOutputMatchesTheCodeViewEntry()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        using var pdbOutput = new MemoryStream();
+        Guid guid = Guid.NewGuid();
+        var pdbStream = new PdbStream();
+        guid.ToByteArray().CopyTo(pdbStream.Id, 0);
+        pdbStream.Id[16] = 123;
+        var options = new ModuleWriteOptions
+        {
+            WriteSymbols = context =>
+            {
+                var metadata = new MetadataDirectory { VersionString = "PDB v1.0" };
+                pdbStream.UpdateRowCounts(context.Image!.DotNetDirectory!.Metadata!.GetStream<TablesStream>());
+                metadata.Streams.Add(pdbStream);
+                metadata.Streams.Add(new TablesStream { ExternalRowCounts = pdbStream.TypeSystemRowCounts });
+                context.WritePortablePdb(metadata, pdbOutput, "rewritten.pdb");
+            }
+        };
+
+        using var output = new MemoryStream();
+        module.WriteWithOptions(output, options);
+
+        byte[] pdbBytes = pdbOutput.ToArray();
+        using var pdbReader = System.Reflection.Metadata.MetadataReaderProvider.FromPortablePdbImage(
+            System.Collections.Immutable.ImmutableArray.Create(pdbBytes));
+        var pdbHeader = pdbReader.GetMetadataReader().DebugMetadataHeader;
+        Assert.NotNull(pdbHeader);
+        Assert.Equal(pdbStream.Id, pdbHeader.Id.AsSpan().ToArray());
+        var entry = Assert.Single(PEImage.FromBytes(output.ToArray()).DebugData,
+            item => item.Contents is RsdsDataSegment);
+        var codeView = Assert.IsType<RsdsDataSegment>(entry.Contents);
+        Assert.Equal(guid, codeView.Guid);
+        Assert.Equal("rewritten.pdb", codeView.Path);
+        Assert.Equal(123u, entry.TimeDateStamp);
     }
 }
