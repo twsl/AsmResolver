@@ -351,7 +351,9 @@ namespace AsmResolver.DotNet.Builder
                 AddClassLayout(typeToken, type.ClassLayout);
             }
 
+            NotifyWriter(WriterOperation.FinalizeMethods, true);
             FinalizeMethods(ref paramPtrRequired);
+            NotifyWriter(WriterOperation.FinalizeMethods, false);
 
             // Check if any of the redirection tables can be removed.
             if (!fieldPtrRequired)

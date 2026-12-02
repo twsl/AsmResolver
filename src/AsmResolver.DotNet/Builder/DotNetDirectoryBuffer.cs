@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics.CodeAnalysis;
+using AsmResolver.DotNet.Builder.Discovery;
 using AsmResolver.DotNet.Builder.Metadata;
 using AsmResolver.DotNet.Builder.Resources;
 using AsmResolver.DotNet.Builder.VTableFixups;
@@ -18,6 +19,12 @@ namespace AsmResolver.DotNet.Builder
     /// </summary>
     public partial class DotNetDirectoryBuffer
     {
+        internal WriterOptions<DotNetDirectoryWriterContext>? WriterOptions { get; set; }
+        internal MemberDiscoveryResult? DiscoveredMembers { get; set; }
+
+        private void NotifyWriter(WriterOperation operation, bool before) =>
+            WriterOptions?.Notify(operation, before, new DotNetDirectoryWriterContext(Module, this, null, DiscoveredMembers));
+
         private readonly TokenMapping _tokenMapping = new();
 
         /// <summary>
@@ -143,8 +150,12 @@ namespace AsmResolver.DotNet.Builder
             // At this point, the interfaces and generic parameters tables are not sorted yet, so we were not able
             // to add any custom attributes and/or generic parameter constraint rows to the metadata table buffers.
             // Since we're finalizing the .NET directory, we can safely do this now:
+            NotifyWriter(WriterOperation.FinalizeInterfaceImplementations, true);
             FinalizeInterfaces();
+            NotifyWriter(WriterOperation.FinalizeInterfaceImplementations, false);
+            NotifyWriter(WriterOperation.FinalizeGenericParameters, true);
             FinalizeGenericParameters();
+            NotifyWriter(WriterOperation.FinalizeGenericParameters, false);
 
             // Create new .NET directory.
             var directory = new DotNetDirectory

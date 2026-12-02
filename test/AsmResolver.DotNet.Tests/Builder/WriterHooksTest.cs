@@ -24,6 +24,16 @@ public class WriterHooksTest
             if (operation == WriterOperation.CreateImage)
                 context.Module.Name = "Hooked.exe";
         };
+        directoryFactory.Options.BeforeOperation += (operation, _) =>
+        {
+            if (operation == WriterOperation.FinalizeMethods)
+                milestones.Add("before bodies");
+        };
+        directoryFactory.Options.AfterOperation += (operation, _) =>
+        {
+            if (operation == WriterOperation.FinalizeMethods)
+                milestones.Add("after bodies");
+        };
         directoryFactory.MethodBodyOptions.AfterOperation += (operation, context) =>
         {
             if (operation == WriterOperation.SerializeMethodBody && context.Row.Body is { IsBounded: true })
@@ -57,6 +67,9 @@ public class WriterHooksTest
         byte[] image = output.ToArray();
         Assert.Equal("Hooked.exe", ModuleDefinition.FromBytes(image).Name?.ToString());
         Assert.Equal(".hooked", PEFile.FromBytes(image).Sections[0].Name.ToString());
+        Assert.Equal("before bodies", milestones[0]);
+        Assert.Equal("after bodies", milestones[^4]);
+        Assert.All(milestones.GetRange(1, milestones.Count - 5), milestone => Assert.Equal("body", milestone));
         Assert.Contains("body", milestones);
         Assert.Equal(new[] { "sections", "layout", "written" }, milestones.GetRange(milestones.Count - 3, 3));
     }

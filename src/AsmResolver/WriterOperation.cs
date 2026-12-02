@@ -139,4 +139,13 @@ public enum WriterOperation
 
     /// <summary>Writes an individual section header.</summary>
     WriteSectionHeader,
+
+    /// <summary>Serializes method bodies and finalizes method and parameter rows.</summary>
+    FinalizeMethods,
+
+    /// <summary>Sorts interface implementations, assigns their tokens, and emits their custom attributes.</summary>
+    FinalizeInterfaceImplementations,
+
+    /// <summary>Sorts generic parameters, assigns their tokens, and emits their constraints and custom attributes.</summary>
+    FinalizeGenericParameters,
 }

@@ -96,6 +96,8 @@ namespace AsmResolver.DotNet.Builder
             options.Notify(WriterOperation.CreateDirectoryBuffer, true, context);
             var buffer = CreateDotNetDirectoryBuffer(module, symbolsProvider, errorListener);
             buffer.MethodBodyOptions = MethodBodyOptions;
+            buffer.WriterOptions = options;
+            buffer.DiscoveredMembers = discoveryResult;
             context = new DotNetDirectoryWriterContext(module, buffer, null, discoveryResult);
             options.Notify(WriterOperation.CreateDirectoryBuffer, false, context);
             options.Notify(WriterOperation.DefineModule, true, context);
