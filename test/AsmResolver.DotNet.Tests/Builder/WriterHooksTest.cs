@@ -294,4 +294,26 @@ public class WriterHooksTest
         Assert.Equal("rewritten.pdb", codeView.Path);
         Assert.Equal(123u, entry.TimeDateStamp);
     }
+
+    [Fact]
+    public void TemplatedWriterCanPlaceRebuiltClrDirectoryOutsideOriginalSections()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        var original = new ManagedPEFileBuilder().CreateFile(module.ToPEImage());
+        using var templateStream = new MemoryStream();
+        original.Write(templateStream);
+        var template = PEFile.FromBytes(templateStream.ToArray());
+        var builder = new TemplatedPEFileBuilder(ThrowErrorListener.Instance, template)
+        {
+            ReuseTemplateSpace = false
+        };
+
+        using var output = new MemoryStream();
+        module.Write(output, new ManagedPEImageBuilder(), builder);
+
+        var file = PEFile.FromBytes(output.ToArray());
+        uint clrDirectory = file.OptionalHeader.GetDataDirectory(DataDirectoryIndex.ClrDirectory).VirtualAddress;
+        Assert.Equal(".auxtext", file.GetSectionContainingRva(clrDirectory).Name.ToString());
+        Assert.Equal(module.Name, ModuleDefinition.FromBytes(output.ToArray()).Name);
+    }
 }

@@ -97,6 +97,12 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <summary>
+    /// Gets or sets whether rebuilt directories can reuse their original storage in the template.
+    /// When disabled, rebuilt data is placed in auxiliary sections.
+    /// </summary>
+    public bool ReuseTemplateSpace { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets whether to copy trailing data from the template after the output sections.
     /// This does not preserve an Authenticode signature.
     /// </summary>
@@ -145,7 +151,7 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             ? PEImage.FromFile(baseFile, new PEReaderParameters(EmptyErrorListener.Instance))
             : null;
 
-        return new BuilderContext(image, baseImage);
+        return new BuilderContext(image, baseImage) { ReuseTemplateSpace = ReuseTemplateSpace };
     }
 
     /// <inheritdoc />
@@ -855,7 +861,8 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     private static bool TryPatchSegment(BuilderContext context, ISegment? segment, uint rva, uint size)
     {
         // Does the RVA physically exist in the PE?
-        if (segment is null
+        if (!context.ReuseTemplateSpace
+            || segment is null
             || !context.TryGetSectionContainingRva(rva, out var section)
             || section.Contents is null)
         {
@@ -910,6 +917,8 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             VTableTrampolines = new TrampolineTableBuffer(Platform);
             TlsDirectory = image.TlsDirectory;
         }
+
+        internal bool ReuseTemplateSpace { get; set; } = true;
 
         /// <summary>
         /// Gets a collection of sections that were cloned from the template file.
