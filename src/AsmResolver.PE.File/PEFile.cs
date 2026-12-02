@@ -604,6 +604,12 @@ namespace AsmResolver.PE.File
         public WriterOptions<PEFileWriterContext> WriteOptions { get; set; } = new();
 
         /// <summary>
+        /// Gets or sets whether to calculate and write a PE checksum after serialization.
+        /// The output stream must support reading, writing and seeking.
+        /// </summary>
+        public bool AddCheckSum { get; set; }
+
+        /// <summary>
         /// Writes the PE file to the provided output stream.
         /// </summary>
         /// <param name="writer">The output stream to write to.</param>
@@ -614,10 +620,20 @@ namespace AsmResolver.PE.File
         /// </summary>
         /// <param name="writer">The output stream to write to.</param>
         /// <param name="options">Callbacks for this serialization.</param>
-        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options)
+        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options) =>
+            Write(writer, options, AddCheckSum);
+
+        /// <summary>Writes the PE file with independently configured serialization and checksum settings.</summary>
+        /// <param name="writer">The output stream to write to.</param>
+        /// <param name="options">Callbacks for this serialization.</param>
+        /// <param name="addCheckSum">Whether to calculate and patch the checksum immediately after serialization.</param>
+        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options, bool addCheckSum)
         {
             if (options is null)
                 throw new ArgumentNullException(nameof(options));
+            if (addCheckSum && !writer.BaseStream.CanRead)
+                throw new ArgumentException("Checksum calculation requires a readable output stream.", nameof(writer));
+
             var context = new PEFileWriterContext(this, writer, null);
             options.Notify(WriterOperation.WriteFile, true, context);
             options.Notify(WriterOperation.Layout, true, context);
@@ -675,7 +691,10 @@ namespace AsmResolver.PE.File
             options.Notify(WriterOperation.WriteEofData, true, context);
             EofData?.Write(writer);
             options.Notify(WriterOperation.WriteEofData, false, context);
+            ulong imageLength = writer.Offset;
             options.Notify(WriterOperation.WriteFile, false, context);
+            if (addCheckSum)
+                WriteCheckSum(writer, imageLength, options);
         }
 
         /// <summary>

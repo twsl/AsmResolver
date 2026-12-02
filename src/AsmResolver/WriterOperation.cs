@@ -139,4 +139,34 @@ public enum WriterOperation
 
     /// <summary>Writes an individual section header.</summary>
     WriteSectionHeader,
+
+    /// <summary>Serializes method bodies and finalizes method and parameter rows.</summary>
+    FinalizeMethods,
+
+    /// <summary>Sorts interface implementations, assigns their tokens, and emits their custom attributes.</summary>
+    FinalizeInterfaceImplementations,
+
+    /// <summary>Sorts generic parameters, assigns their tokens, and emits their constraints and custom attributes.</summary>
+    FinalizeGenericParameters,
+
+    /// <summary>Calculates and patches the PE checksum.</summary>
+    WritePECheckSum,
+
+    /// <summary>Runs the complete module writer pipeline.</summary>
+    WriteModule,
+
+    /// <summary>Writes symbols using the built image and output token mapping.</summary>
+    WriteSymbols,
+
+    /// <summary>Composes the CLR directory, metadata, method, and resource segments.</summary>
+    ComposeManagedSegments,
+
+    /// <summary>Attaches managed and native content to the text section.</summary>
+    AttachTextSectionSegments,
+
+    /// <summary>Allocates output tokens for managed type and member definitions.</summary>
+    AllocateDefinitionTokens,
+
+    /// <summary>Flushes a table buffer into a physical metadata table, sorting rows when required.</summary>
+    FlushMetadataTable,
 }

@@ -167,14 +167,24 @@ namespace AsmResolver.DotNet.Builder.Metadata
             return _tablesStream.GetIndexEncoder(codedIndex);
         }
 
+        /// <summary>Gets or sets the callbacks used when materializing individual metadata tables.</summary>
+        public WriterOptions<MetadataTableWriterContext> Options { get; set; } = new();
+
         /// <summary>
         /// Serializes the tables stream buffer to a metadata stream.
         /// </summary>
         /// <returns>The stream.</returns>
         public TablesStream CreateStream()
         {
-            foreach (var tableBuffer in _tableBuffers)
+            var options = Options;
+            for (int i = 0; i < _tableBuffers.Length; i++)
+            {
+                var tableBuffer = _tableBuffers[i];
+                var context = new MetadataTableWriterContext((TableIndex) i, tableBuffer, _tablesStream.GetTable((TableIndex) i));
+                options.Notify(WriterOperation.FlushMetadataTable, true, context);
                 tableBuffer.FlushToTable();
+                options.Notify(WriterOperation.FlushMetadataTable, false, context);
+            }
             _tablesStream.Name = Name;
             return _tablesStream;
         }

@@ -67,6 +67,9 @@ public class ManagedPEFileBuilder : PEFileBuilder
         set;
     }
 
+    /// <summary>Gets or sets the callbacks used to compose segments in the managed text section.</summary>
+    public WriterOptions<ManagedTextSectionWriterContext> TextSectionOptions { get; set; } = new();
+
     /// <inheritdoc />
     protected override IEnumerable<PESection> CreateSections(PEFileBuilderContext context)
     {
@@ -102,12 +105,19 @@ public class ManagedPEFileBuilder : PEFileBuilder
     /// <returns>The .text section.</returns>
     protected virtual PESection CreateTextSection(PEFileBuilderContext context)
     {
+        var options = TextSectionOptions;
         var contents = new SegmentBuilder();
+        var writerContext = new ManagedTextSectionWriterContext(context, contents, null);
+        options.Notify(WriterOperation.ComposeManagedSegments, true, writerContext);
+        var managedSegments = CreateDotNetSegment(context);
+        writerContext = new ManagedTextSectionWriterContext(context, contents, managedSegments);
+        options.Notify(WriterOperation.ComposeManagedSegments, false, writerContext);
 
+        options.Notify(WriterOperation.AttachTextSectionSegments, true, writerContext);
         if (!context.ImportDirectory.IsEmpty)
             contents.Add(context.ImportDirectory.ImportAddressDirectory);
 
-        contents.Add(CreateDotNetSegment(context));
+        contents.Add(managedSegments);
 
         if (!context.ImportDirectory.IsEmpty)
             contents.Add(context.ImportDirectory);
@@ -134,6 +144,8 @@ public class ManagedPEFileBuilder : PEFileBuilder
             }
         }
 
+        options.Notify(WriterOperation.AttachTextSectionSegments, false, writerContext);
+
         return new PESection(
             ".text",
             SectionFlags.ContentCode | SectionFlags.MemoryExecute | SectionFlags.MemoryRead,
@@ -141,7 +153,7 @@ public class ManagedPEFileBuilder : PEFileBuilder
         );
     }
 
-    private static ISegment CreateDotNetSegment(PEFileBuilderContext context)
+    private static SegmentBuilder CreateDotNetSegment(PEFileBuilderContext context)
     {
         var dotNetDirectory = context.Image.DotNetDirectory!;
 
