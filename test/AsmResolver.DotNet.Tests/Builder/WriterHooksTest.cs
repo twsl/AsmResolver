@@ -8,6 +8,7 @@ using System.IO;
 using AsmResolver.DotNet.Builder;
 using AsmResolver.PE.Builder;
 using AsmResolver.PE.File;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AsmResolver.PE.Win32Resources;
 using Xunit;
 
@@ -219,5 +220,39 @@ public class WriterHooksTest
         var outputResource = Assert.IsAssignableFrom<ResourceData>(Assert.Single(outputResources.Entries));
         var contents = Assert.IsAssignableFrom<IReadableSegment>(outputResource.Contents);
         Assert.Equal(resource, contents.CreateReader().ReadToEnd());
+    }
+
+    [Fact]
+    public void MetadataCallbacksExposeAllocatedTokensAndMaterializedTables()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        var factory = new DotNetDirectoryFactory();
+        int methods = 0;
+        var stages = new List<string>();
+        factory.Options.AfterOperation += (operation, context) =>
+        {
+            if (operation != WriterOperation.AllocateDefinitionTokens)
+                return;
+            foreach (var method in context.DiscoveredMembers!.Methods)
+            {
+                Assert.NotEqual(0u, context.Buffer!.GetMethodDefinitionToken(method).Rid);
+                methods++;
+            }
+            stages.Add("allocated");
+        };
+        factory.MetadataTableOptions.AfterOperation += (operation, context) =>
+        {
+            if (operation == WriterOperation.FlushMetadataTable && context.Index == TableIndex.Method)
+            {
+                Assert.Equal(methods, context.Table.Count);
+                stages.Add("materialized");
+            }
+        };
+
+        using var output = new MemoryStream();
+        module.Write(output, new ManagedPEImageBuilder(factory));
+
+        Assert.True(methods > 0);
+        Assert.Equal(new[] { "allocated", "materialized" }, stages);
     }
 }

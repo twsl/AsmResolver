@@ -76,6 +76,9 @@ namespace AsmResolver.DotNet.Builder
         /// <summary>Gets or sets the callbacks used for individual method bodies.</summary>
         public WriterOptions<MethodBodyWriterContext> MethodBodyOptions { get; set; } = new();
 
+        /// <summary>Gets or sets callbacks for individual metadata tables as they are materialized.</summary>
+        public WriterOptions<MetadataTableWriterContext> MetadataTableOptions { get; set; } = new();
+
         /// <inheritdoc />
         public virtual DotNetDirectoryBuildResult CreateDotNetDirectory(
             ModuleDefinition module,
@@ -97,6 +100,7 @@ namespace AsmResolver.DotNet.Builder
             var buffer = CreateDotNetDirectoryBuffer(module, symbolsProvider, errorListener);
             buffer.MethodBodyOptions = MethodBodyOptions;
             buffer.WriterOptions = options;
+            buffer.Metadata.TablesStream.Options = MetadataTableOptions;
             buffer.DiscoveredMembers = discoveryResult;
             context = new DotNetDirectoryWriterContext(module, buffer, null, discoveryResult);
             options.Notify(WriterOperation.CreateDirectoryBuffer, false, context);
@@ -109,6 +113,8 @@ namespace AsmResolver.DotNet.Builder
             options.Notify(WriterOperation.ImportBasicTables, true, context);
             ImportBasicTablesIfSpecified(module, buffer);
             options.Notify(WriterOperation.ImportBasicTables, false, context);
+
+            options.Notify(WriterOperation.AllocateDefinitionTokens, true, context);
 
             // Define all types defined in the module.
             options.Notify(WriterOperation.DefineTypes, true, context);
@@ -146,6 +152,7 @@ namespace AsmResolver.DotNet.Builder
             options.Notify(WriterOperation.DefineParameters, true, context);
             buffer.DefineParameters(discoveryResult.Parameters);
             options.Notify(WriterOperation.DefineParameters, false, context);
+            options.Notify(WriterOperation.AllocateDefinitionTokens, false, context);
 
             // Import remaining preservable tables (Type specs, method specs, signatures etc).
             // We do this before finalizing any member to ensure that they are assigned their original RIDs.

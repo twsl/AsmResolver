@@ -163,4 +163,10 @@ public enum WriterOperation
 
     /// <summary>Attaches managed and native content to the text section.</summary>
     AttachTextSectionSegments,
+
+    /// <summary>Allocates output tokens for managed type and member definitions.</summary>
+    AllocateDefinitionTokens,
+
+    /// <summary>Flushes a table buffer into a physical metadata table, sorting rows when required.</summary>
+    FlushMetadataTable,
 }
