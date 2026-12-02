@@ -1300,7 +1300,7 @@ namespace AsmResolver.DotNet
         /// <param name="filePath">The output path of the manifest module file.</param>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(string filePath) =>
-            Write(filePath, new ManagedPEImageBuilder(), GetDefaultFileBuilder());
+            Write(filePath, GetDefaultImageBuilder(), GetDefaultFileBuilder());
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to an output stream.
@@ -1311,7 +1311,7 @@ namespace AsmResolver.DotNet
         /// <param name="outputStream">The output stream of the manifest module file.</param>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(Stream outputStream) =>
-            Write(outputStream, new ManagedPEImageBuilder(), GetDefaultFileBuilder());
+            Write(outputStream, GetDefaultImageBuilder(), GetDefaultFileBuilder());
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to the file system.
@@ -1337,6 +1337,11 @@ namespace AsmResolver.DotNet
         public void Write(Stream outputStream, IPEImageBuilder imageBuilder) =>
             Write(outputStream, imageBuilder, GetDefaultFileBuilder());
 
+        private IPEImageBuilder GetDefaultImageBuilder() =>
+            this is SerializedModuleDefinition { MixedModeSource: not null }
+                ? new ManagedPEImageBuilder(MetadataBuilderFlags.PreserveMethodDefinitionIndices)
+                : new ManagedPEImageBuilder();
+
         private IPEFileBuilder GetDefaultFileBuilder() =>
             this is SerializedModuleDefinition { MixedModeSource: not null }
                 ? new TemplatedPEFileBuilder()
@@ -1351,8 +1356,9 @@ namespace AsmResolver.DotNet
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(string filePath, IPEImageBuilder imageBuilder, IPEFileBuilder fileBuilder)
         {
+            var file = BuildFile(imageBuilder, fileBuilder);
             using var fs = File.Create(filePath);
-            Write(fs, imageBuilder, fileBuilder);
+            file.Write(new BinaryStreamWriter(fs));
         }
 
         /// <summary>
@@ -1376,7 +1382,15 @@ namespace AsmResolver.DotNet
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(BinaryStreamWriter writer, IPEImageBuilder imageBuilder, IPEFileBuilder fileBuilder)
         {
-            ToPEImage(imageBuilder).ToPEFile(fileBuilder).Write(writer);
+            BuildFile(imageBuilder, fileBuilder).Write(writer);
+        }
+
+        private PEFile BuildFile(IPEImageBuilder imageBuilder, IPEFileBuilder fileBuilder)
+        {
+            if (this is SerializedModuleDefinition { MixedModeSource: not null } && fileBuilder is ManagedPEFileBuilder)
+                throw new NotSupportedException("Writing a mixed-mode module requires a file builder that preserves its original PE sections.");
+
+            return ToPEImage(imageBuilder).ToPEFile(fileBuilder);
         }
 
         /// <summary>
@@ -1384,7 +1398,7 @@ namespace AsmResolver.DotNet
         /// </summary>
         /// <returns>IPEImage built using <see cref="ManagedPEImageBuilder"/> by default</returns>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
-        public PEImage ToPEImage() => ToPEImage(new ManagedPEImageBuilder(), true);
+        public PEImage ToPEImage() => ToPEImage(GetDefaultImageBuilder(), true);
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and returns the IPEImage.

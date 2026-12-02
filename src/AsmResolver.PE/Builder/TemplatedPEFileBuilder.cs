@@ -6,6 +6,7 @@ using AsmResolver.PE.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using AsmResolver.PE.DotNet.VTableFixups;
 using AsmResolver.PE.File;
 using AsmResolver.PE.Imports;
 using AsmResolver.PE.Tls;
@@ -96,6 +97,24 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether data appended after the original PE sections is copied to the
+    /// end of the rebuilt file.
+    /// </summary>
+    public bool KeepExtraPEData { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the original Win32 resource directory is preserved verbatim.
+    /// When enabled, changes to <see cref="PEImage.Resources"/> are ignored.
+    /// </summary>
+    public bool KeepWin32Resources { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether rebuilt CIL method bodies may reuse the original space
+    /// occupied by a method with the same RID.
+    /// </summary>
+    public bool ReuseCilMethodBodies { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the imports directory of the new file is supposed to be reconstructed
     /// and that the old, existing imports directory should be patched and rewired via trampolines.
     /// </summary>
@@ -137,6 +156,23 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <inheritdoc />
+    protected override PEFile CreateOutputFile(BuilderContext context)
+    {
+        var file = new TemplateLayoutFile(context.ClonedSections);
+        if (context.BaseImage?.PEFile is { } template)
+            file.DosHeader = new DosHeader(template.DosHeader);
+        return file;
+    }
+
+    /// <inheritdoc />
+    protected override uint GetFileAlignment(BuilderContext context, PEFile outputFile) =>
+        context.BaseImage?.PEFile?.OptionalHeader.FileAlignment ?? base.GetFileAlignment(context, outputFile);
+
+    /// <inheritdoc />
+    protected override uint GetSectionAlignment(BuilderContext context, PEFile outputFile) =>
+        context.BaseImage?.PEFile?.OptionalHeader.SectionAlignment ?? base.GetSectionAlignment(context, outputFile);
+
+    /// <inheritdoc />
     protected override IEnumerable<PESection> CreateSections(BuilderContext context)
     {
         var sections = new List<PESection>();
@@ -168,6 +204,18 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <inheritdoc />
+    protected override void ComputeHeaderFields(BuilderContext context, PEFile outputFile)
+    {
+        if (KeepExtraPEData && context.BaseImage?.PEFile?.EofData is IReadableSegment data)
+        {
+            var reader = data.CreateReader();
+            outputFile.EofData = reader.ReadSegment(reader.Length);
+        }
+
+        base.ComputeHeaderFields(context, outputFile);
+    }
+
+    /// <inheritdoc />
     protected override void ComputeOptionalHeaderFields(BuilderContext context, PEFile outputFile)
     {
         base.ComputeOptionalHeaderFields(context, outputFile);
@@ -175,15 +223,16 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
         if (context.BaseImage?.PEFile is not { } template)
             return;
 
-        // Native instructions and data can refer to any of the original section RVAs.
-        for (int i = 0; i < context.ClonedSections.Count; i++)
-        {
-            if (context.ClonedSections[i].Rva != template.Sections[i].Rva)
-                throw new InvalidOperationException("The rebuilt PE headers or sections would move a template section.");
-        }
-
         var header = outputFile.OptionalHeader;
         var original = template.OptionalHeader;
+        header.MajorLinkerVersion = original.MajorLinkerVersion;
+        header.MinorLinkerVersion = original.MinorLinkerVersion;
+        header.MajorOperatingSystemVersion = original.MajorOperatingSystemVersion;
+        header.MinorOperatingSystemVersion = original.MinorOperatingSystemVersion;
+        header.MajorImageVersion = original.MajorImageVersion;
+        header.MinorImageVersion = original.MinorImageVersion;
+        header.Win32VersionValue = original.Win32VersionValue;
+        header.LoaderFlags = original.LoaderFlags;
         header.SizeOfStackReserve = original.SizeOfStackReserve;
         header.SizeOfStackCommit = original.SizeOfStackCommit;
         header.SizeOfHeapReserve = original.SizeOfHeapReserve;
@@ -238,7 +287,16 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
 
         header.SetDataDirectory(DataDirectoryIndex.ExportDirectory, !context.ExportDirectory.IsEmpty ? context.ExportDirectory : null);
         header.SetDataDirectory(DataDirectoryIndex.DebugDirectory, !context.DebugDirectory.IsEmpty ? context.DebugDirectory : null);
-        header.SetDataDirectory(DataDirectoryIndex.ResourceDirectory, !context.ResourceDirectory.IsEmpty ? context.ResourceDirectory : null);
+        if (KeepWin32Resources && context.BaseImage?.PEFile is { } template)
+        {
+            header.DataDirectories[(int) DataDirectoryIndex.ResourceDirectory] =
+                template.OptionalHeader.GetDataDirectory(DataDirectoryIndex.ResourceDirectory);
+        }
+        else
+        {
+            header.SetDataDirectory(DataDirectoryIndex.ResourceDirectory,
+                !context.ResourceDirectory.IsEmpty ? context.ResourceDirectory : null);
+        }
         header.SetDataDirectory(DataDirectoryIndex.ClrDirectory, context.Image.DotNetDirectory);
         header.SetDataDirectory(DataDirectoryIndex.TlsDirectory, context.TlsDirectory);
         header.SetDataDirectory(DataDirectoryIndex.BaseRelocationDirectory, !context.RelocationsDirectory.IsEmpty ? context.RelocationsDirectory : null);
@@ -340,21 +398,20 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             context.VTableTrampolines.ApplyPatches(context.ClonedSections);
         }
 
-        if (!TrampolineVTableFixups
-            && dotNetDirectory.VTableFixups is { Count: > 0 } fixups
-            && context.BaseImage?.DotNetDirectory?.VTableFixups is { } originalFixups
-            && fixups.Rva == originalFixups.Rva)
+        if (!TrampolineVTableFixups && dotNetDirectory.VTableFixups is { Count: > 0 } fixups)
         {
-            if (!TryPatchSegment(context, fixups, originalFixups) || fixups.Count != originalFixups.Count)
+            if (context.BaseImage?.DotNetDirectory?.VTableFixups is not { } originalFixups
+                || fixups.Rva != originalFixups.Rva
+                || !TryPatchSegment(context, fixups, originalFixups))
                 throw new InvalidOperationException("The VTable fixup directory no longer fits its original layout.");
 
-            for (int i = 0; i < fixups.Count; i++)
+            foreach (var fixup in fixups)
             {
-                var tokens = fixups[i].Tokens;
-                var originalTokens = originalFixups[i].Tokens;
-                if (tokens.Rva != originalTokens.Rva || tokens.Count != originalTokens.Count
-                    || tokens.Type != originalTokens.Type
-                    || !TryPatchSegment(context, tokens, originalTokens))
+                var tokens = fixup.Tokens;
+                var original = originalFixups.FirstOrDefault(candidate => candidate.Tokens.Rva == tokens.Rva);
+                if (original is null
+                    || ((tokens.Type ^ original.Tokens.Type) & VTableType.VTable32Bit) != 0
+                    || !TryPatchSegment(context, tokens, original.Tokens))
                 {
                     throw new InvalidOperationException("The VTable fixup slots no longer fit their original layout.");
                 }
@@ -445,7 +502,7 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             if (newSegment is null)
                 return;
 
-            if (originalSegment is null || !TryPatchSegment(context, originalSegment, newSegment))
+            if (originalSegment is null || !TryPatchSegment(context, newSegment, originalSegment))
                 contents.Add(newSegment, (uint) context.Platform.PointerSize);
         }
     }
@@ -502,7 +559,7 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             if (newSegment is null)
                 return;
 
-            if (originalSegment is null || !TryPatchSegment(context, originalSegment, newSegment))
+            if (originalSegment is null || !TryPatchSegment(context, newSegment, originalSegment))
                 contents.Add(newSegment, (uint) context.Platform.PointerSize);
         }
     }
@@ -515,7 +572,7 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     protected virtual PESection? CreateAuxRsrcSection(BuilderContext context)
     {
         // Do we have any resources to add?
-        if (context.ResourceDirectory.IsEmpty)
+        if ((KeepWin32Resources && context.BaseImage?.PEFile is not null) || context.ResourceDirectory.IsEmpty)
             return null;
 
         // Try fitting the data in the original data directory.
@@ -557,6 +614,13 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     {
         CreateDotNetDirectories(context);
         base.CreateDataDirectoryBuffers(context);
+    }
+
+    /// <inheritdoc />
+    protected override void CreateResourcesDirectory(BuilderContext context)
+    {
+        if (!KeepWin32Resources || context.BaseImage?.PEFile is null)
+            base.CreateResourcesDirectory(context);
     }
 
     /// <inheritdoc />
@@ -731,13 +795,22 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     protected virtual void AddMethodBodySegments(BuilderContext context, TablesStream tablesStream)
     {
         var methodTable = tablesStream.GetTable<MethodDefinitionRow>();
+        var originalMethods = ReuseCilMethodBodies
+            && context.BaseImage?.DotNetDirectory?.Metadata?.TryGetStream<TablesStream>(out var originalTables) == true
+            ? originalTables.GetTable<MethodDefinitionRow>()
+            : null;
+        var reusedRvas = originalMethods is not null ? new HashSet<uint>() : null;
+
         for (uint rid = 1; rid <= methodTable.Count; rid++)
         {
             ref var methodRow = ref methodTable.GetRowRef(rid);
 
             var bodySegment = GetMethodBodySegment(methodRow);
             if (bodySegment is CilRawMethodBody cilBody)
-                context.MethodBodyTable.AddCilBody(cilBody); // TODO: try reuse CIL bodies when possible.
+            {
+                if (originalMethods is null || !TryReuseCilBody(context, originalMethods, reusedRvas!, rid, cilBody))
+                    context.MethodBodyTable.AddCilBody(cilBody);
+            }
             else if (bodySegment is not null)
                 context.MethodBodyTable.AddNativeBody(bodySegment, (uint)context.Platform.PointerSize);
             else
@@ -745,6 +818,27 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
 
             methodRow.Body = bodySegment.ToReference();
         }
+    }
+
+    private static bool TryReuseCilBody(
+        BuilderContext context,
+        MetadataTable<MethodDefinitionRow> originalMethods,
+        HashSet<uint> reusedRvas,
+        uint rid,
+        CilRawMethodBody body)
+    {
+        if (!originalMethods.TryGetByRid(rid, out var original)
+            || (original.ImplAttributes & MethodImplAttributes.CodeTypeMask) != MethodImplAttributes.IL
+            || (body.IsFat && (original.Body.Rva & 3) != 0)
+            || reusedRvas.Contains(original.Body.Rva)
+            || GetMethodBodySegment(original) is not CilRawMethodBody originalBody
+            || !TryPatchSegment(context, body, originalBody))
+        {
+            return false;
+        }
+
+        reusedRvas.Add(original.Body.Rva);
+        return true;
     }
 
     private static ISegment? GetMethodBodySegment(MethodDefinitionRow methodRow)
@@ -803,11 +897,12 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             // Existing mixed-mode field data may also be addressed from native code.
             if (data.Rva != 0
                 && (directory.Flags & DotNetDirectoryFlags.ILOnly) == 0
-                && context.BaseImage?.PEFile is { } template
-                && data.GetPhysicalSize() > 0
-                && TryPatchSegment(context, data, data.Rva, data.GetPhysicalSize()))
+                && context.BaseImage?.PEFile?.GetReferenceToRva(data.Rva) is PESegmentReference { IsValidAddress: true } original
+                && (original.PointsToPhysicalData
+                    ? TryPatchSegment(context, data, data.Rva, data.GetPhysicalSize())
+                    : data is ZeroesSegment))
             {
-                row.Data = template.GetReferenceToRva(data.Rva);
+                row.Data = original;
                 continue;
             }
 
@@ -906,15 +1001,36 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
         ));
 
         // Do we fit in the existing segment?
-        if (segment.GetPhysicalSize() <= size
-            && segment.GetPhysicalSize() <= section.GetPhysicalSize() - (rva - section.Rva))
+        uint physicalSize = segment.GetPhysicalSize();
+        uint relativeOffset = rva - section.Rva;
+        if (physicalSize <= size && physicalSize <= section.GetPhysicalSize() - relativeOffset)
         {
-            uint relativeOffset = rva - section.Rva;
             section.Contents = section.Contents.AsPatchedSegment().Patch(relativeOffset, segment);
             return true;
         }
 
         return false;
+    }
+
+    private sealed class TemplateLayoutFile : PEFile
+    {
+        private readonly Dictionary<PESection, uint> _originalRvas;
+
+        public TemplateLayoutFile(IEnumerable<PESection> originalSections)
+        {
+            _originalRvas = originalSections.ToDictionary(section => section, section => section.Rva);
+        }
+
+        protected override uint GetSectionRva(PESection section, uint nextRva)
+        {
+            if (!_originalRvas.TryGetValue(section, out uint rva))
+                return nextRva;
+
+            if (rva < nextRva)
+                throw new InvalidOperationException("The rebuilt PE headers or sections overlap a template section.");
+
+            return rva;
+        }
     }
 
     /// <summary>
@@ -935,7 +1051,23 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             if (baseImage?.PEFile is not null)
             {
                 foreach (var section in baseImage.PEFile.Sections)
-                    ClonedSections.Add(new PESection(section));
+                {
+                    var clone = new PESection(section);
+                    if (section.Contents is VirtualSegment virtualSegment)
+                    {
+                        var contents = virtualSegment.PhysicalContents;
+                        if (contents is IReadableSegment readable)
+                        {
+                            var reader = readable.CreateReader();
+                            contents = reader.ReadSegment(reader.Length);
+                        }
+
+                        clone.Contents = new VirtualSegment(contents, virtualSegment.VirtualSize);
+                        clone.UpdateOffsets(new RelocationParameters(image.ImageBase, section.Offset, section.Rva, Platform.Is32Bit));
+                    }
+
+                    ClonedSections.Add(clone);
+                }
             }
 
             ImportTrampolines = new TrampolineTableBuffer(Platform);

@@ -91,10 +91,14 @@ namespace AsmResolver.PE.File
             if (MappingMode != PEMappingMode.Unmapped)
                 return null;
 
-            var lastSection = _sectionHeaders[_sectionHeaders.Count - 1];
-            ulong offset = lastSection.PointerToRawData + lastSection.SizeOfRawData;
+            uint end = OptionalHeader.SizeOfHeaders;
+            foreach (var section in _sectionHeaders)
+            {
+                if (section.SizeOfRawData != 0)
+                    end = Math.Max(end, checked(section.PointerToRawData + section.SizeOfRawData));
+            }
 
-            var reader = _reader.ForkAbsolute(offset);
+            var reader = _reader.ForkAbsolute(_reader.StartOffset + end);
             return reader.Length > 0
                 ? reader.ReadSegment(reader.Length)
                 : null;

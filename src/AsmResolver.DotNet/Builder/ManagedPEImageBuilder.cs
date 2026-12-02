@@ -155,6 +155,9 @@ namespace AsmResolver.DotNet.Builder
         private static void PreserveNativeImage(
             ModuleDefinition module, PEImage source, PEImage image, ITokenMapping tokenMapping)
         {
+            if (image.MachineType != source.MachineType || image.PEKind != source.PEKind)
+                throw new NotSupportedException("The machine type and PE format of an existing mixed-mode module must match its native code.");
+
             image.ImageBase = source.ImageBase;
             image.TlsDirectory = source.TlsDirectory;
             image.LoadConfiguration = source.LoadConfiguration;

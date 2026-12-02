@@ -27,8 +27,8 @@ namespace AsmResolver.PE.Builder
         /// <inheritdoc />
         public virtual PEFile CreateFile(PEImage image)
         {
-            var peFile = new PEFile();
             var context = CreateContext(image);
+            var peFile = CreateOutputFile(context);
 
             CreateDataDirectoryBuffers(context);
 
@@ -39,6 +39,13 @@ namespace AsmResolver.PE.Builder
 
             return peFile;
         }
+
+        /// <summary>
+        /// Creates the output file that will receive the sections produced by this builder.
+        /// </summary>
+        /// <param name="context">The builder context.</param>
+        /// <returns>The output file.</returns>
+        protected virtual PEFile CreateOutputFile(TContext context) => new();
 
         /// <summary>
         /// Creates a new context for temporary storage of intermediate values during the construction of a PE image.
@@ -123,6 +130,7 @@ namespace AsmResolver.PE.Builder
             var image = context.Image;
             var header = outputFile.OptionalHeader;
 
+            header.Magic = image.PEKind;
             header.ImageBase = GetImageBase(context, outputFile);
             header.SectionAlignment = GetSectionAlignment(context, outputFile);
             header.FileAlignment = GetFileAlignment(context, outputFile);
@@ -132,7 +140,6 @@ namespace AsmResolver.PE.Builder
 
             outputFile.UpdateHeaders();
 
-            header.Magic = image.PEKind;
             header.MajorLinkerVersion = 0x30;
             header.MinorLinkerVersion = 0;
 
@@ -168,11 +175,6 @@ namespace AsmResolver.PE.Builder
             header.MinorSubsystemVersion = 0;
             header.Win32VersionValue = 0;
             header.SizeOfImage = header.SizeOfImage.Align(header.SectionAlignment);
-            header.SizeOfHeaders = (outputFile.DosHeader.GetPhysicalSize()
-                                    + outputFile.FileHeader.GetPhysicalSize()
-                                    + outputFile.OptionalHeader.GetPhysicalSize()
-                                    + (uint) outputFile.Sections.Count * SectionHeader.SectionHeaderSize)
-                .Align(header.FileAlignment);
 
             header.CheckSum = 0; // TODO: actually calculate a checksum.
 

@@ -515,10 +515,15 @@ namespace AsmResolver.PE.File
             OptionalHeader.SizeOfImage = lastSection.Rva
                 + lastSection.GetVirtualSize().Align(OptionalHeader.SectionAlignment);
 
-            // Update EOF data offsets.
-            EofData?.UpdateOffsets(relocation.WithOffsetRva(
-                lastSection.Offset + lastSection.GetPhysicalSize(),
-                OptionalHeader.SizeOfImage));
+            // The overlay follows the last section that occupies space in the file.
+            if (EofData is { } eofData)
+            {
+                var physicalSection = Sections.LastOrDefault(section => section.GetPhysicalSize() > 0);
+                ulong physicalEnd = physicalSection is null
+                    ? OptionalHeader.SizeOfHeaders
+                    : physicalSection.Offset + physicalSection.GetPhysicalSize().Align(OptionalHeader.FileAlignment);
+                eofData.UpdateOffsets(relocation.WithOffsetRva(physicalEnd, OptionalHeader.SizeOfImage));
+            }
         }
 
         /// <summary>
@@ -536,12 +541,21 @@ namespace AsmResolver.PE.File
             {
                 var section = Sections[i];
 
+                relocation.Rva = GetSectionRva(section, relocation.Rva);
                 section.UpdateOffsets(relocation);
                 relocation.Advance(
                     section.GetPhysicalSize().Align(OptionalHeader.FileAlignment),
                     section.GetVirtualSize().Align(OptionalHeader.SectionAlignment));
             }
         }
+
+        /// <summary>
+        /// Gets the RVA to assign to a section during layout.
+        /// </summary>
+        /// <param name="section">The section being placed.</param>
+        /// <param name="nextRva">The next available aligned RVA.</param>
+        /// <returns>The section RVA.</returns>
+        protected virtual uint GetSectionRva(PESection section, uint nextRva) => nextRva;
 
         /// <summary>
         /// Aligns all data directories' virtual address according to the section header's ones.
@@ -628,6 +642,9 @@ namespace AsmResolver.PE.File
             for (int i = 0; i < Sections.Count; i++)
             {
                 var section = Sections[i];
+                if (section.GetPhysicalSize() == 0)
+                    continue;
+
                 writer.Offset = section.Offset;
                 section.Contents?.Write(writer);
                 writer.Align(OptionalHeader.FileAlignment);
