@@ -3355,6 +3355,18 @@ namespace AsmResolver.PE.DotNet.Cil
             | ((byte) Next << FlowControlOffset));
 
         /// <summary>
+        /// Allows the following instruction to skip type (0x01), range (0x02), or null (0x04) checks.
+        /// </summary>
+        public static readonly CilOpCode No = new CilOpCode(
+            (((ushort) CilCode.No & 0xFF) << ValueOffset)
+            | (((ushort) CilCode.No >> 15) << TwoBytesOffset)
+            | ((ushort) Push0 << StackBehaviourPushOffset)
+            | ((ushort) Pop0 << StackBehaviourPopOffset)
+            | ((byte) Prefix << OpCodeTypeOffset)
+            | ((byte) ShortInlineI << OperandTypeOffset)
+            | ((byte) Meta << FlowControlOffset));
+
+        /// <summary>
         /// Rethrow the current exception.
         /// </summary>
         /// <remarks>

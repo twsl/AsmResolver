@@ -24,6 +24,49 @@ namespace AsmResolver.PE.Tests.DotNet.Cil
         }
 
         [Fact]
+        public void NoPrefixMetadata()
+        {
+            var opCode = CilCode.No.ToOpCode();
+            Assert.True(opCode.IsValid);
+            Assert.Equal(CilCode.No, opCode.Code);
+            Assert.Equal(CilOpCodes.No, opCode);
+            Assert.Equal("no.", opCode.Mnemonic);
+            Assert.Equal(2, opCode.Size);
+            Assert.Equal(CilOperandType.ShortInlineI, opCode.OperandType);
+            Assert.Equal(CilOpCodeType.Prefix, opCode.OpCodeType);
+            Assert.Equal(CilFlowControl.Meta, opCode.FlowControl);
+            Assert.Equal(CilStackBehaviour.Pop0, opCode.StackBehaviourPop);
+            Assert.Equal(CilStackBehaviour.Push0, opCode.StackBehaviourPush);
+        }
+
+        [Theory]
+        [InlineData((byte) 0x07, "IL_0000: no. 7")]
+        [InlineData((byte) 0x80, "IL_0000: no. 128")]
+        public void NoPrefixRoundTrips(byte flags, string formatted)
+        {
+            var data = new byte[] { 0xFE, 0x19, flags, 0x8F, 0x01, 0x00, 0x00, 0x01 };
+            var instructions = new CilDisassembler(new DataSegment(data).CreateReader()).ReadInstructions();
+
+            Assert.Collection(instructions,
+                prefix =>
+                {
+                    Assert.Equal(CilOpCodes.No, prefix.OpCode);
+                    Assert.Equal(flags, Assert.IsType<byte>(prefix.Operand));
+                    Assert.Equal(formatted, prefix.ToString());
+                },
+                next =>
+                {
+                    Assert.Equal(3, next.Offset);
+                    Assert.Equal(CilOpCodes.Ldelema, next.OpCode);
+                });
+
+            var stream = new MemoryStream();
+            var assembler = new CilAssembler(new BinaryStreamWriter(stream), new MockOperandBuilder());
+            assembler.WriteInstructions(instructions);
+            Assert.Equal(data, stream.ToArray());
+        }
+
+        [Fact]
         public void BranchTooFarAwayShouldThrow()
         {
             var stream = new MemoryStream();

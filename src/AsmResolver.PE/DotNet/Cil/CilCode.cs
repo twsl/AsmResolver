@@ -1785,6 +1785,11 @@ namespace AsmResolver.PE.DotNet.Cil
         Initblk,
 
         /// <summary>
+        /// Allows the following instruction to skip type (0x01), range (0x02), or null (0x04) checks.
+        /// </summary>
+        No = 0xFE19,
+
+        /// <summary>
         /// Rethrow the current exception.
         /// </summary>
         /// <remarks>

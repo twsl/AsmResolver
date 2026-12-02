@@ -116,7 +116,7 @@ namespace AsmResolver.PE.DotNet.Cil
         {
             int offset = (int) _reader.RelativeOffset;
             var code = ReadOpCode();
-            object? operand = ReadOperand(code.OperandType);
+            object? operand = ReadOperand(code);
 
             return new CilInstruction(offset, code, operand);
         }
@@ -129,14 +129,17 @@ namespace AsmResolver.PE.DotNet.Cil
                 : CilOpCodes.SingleByteOpCodes[op];
         }
 
-        private object? ReadOperand(CilOperandType operandType)
+        private object? ReadOperand(CilOpCode opCode)
         {
+            var operandType = opCode.OperandType;
             switch (operandType)
             {
                 case CilOperandType.InlineNone:
                     return null;
 
                 case CilOperandType.ShortInlineI:
+                    if (opCode.Code == CilCode.No)
+                        return _reader.ReadByte();
                     return _reader.ReadSByte();
 
                 case CilOperandType.ShortInlineBrTarget:

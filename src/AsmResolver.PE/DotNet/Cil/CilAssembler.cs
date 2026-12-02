@@ -117,7 +117,10 @@ namespace AsmResolver.PE.DotNet.Cil
                     break;
 
                 case CilOperandType.ShortInlineI:
-                    _writer.WriteSByte(OperandToSByte(instruction));
+                    if (instruction.OpCode.Code == CilCode.No)
+                        _writer.WriteByte(OperandToByte(instruction));
+                    else
+                        _writer.WriteSByte(OperandToSByte(instruction));
                     break;
 
                 case CilOperandType.InlineI:
@@ -242,6 +245,13 @@ namespace AsmResolver.PE.DotNet.Cil
             }
 
             return unchecked((ushort) variableIndex);
+        }
+
+        private byte OperandToByte(CilInstruction instruction)
+        {
+            if (instruction.Operand is byte x)
+                return x;
+            return ThrowInvalidOperandType<byte>(instruction, typeof(byte));
         }
 
         private sbyte OperandToSByte(CilInstruction instruction)
