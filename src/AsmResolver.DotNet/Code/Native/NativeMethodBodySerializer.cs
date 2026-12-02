@@ -1,4 +1,6 @@
+using AsmResolver.DotNet.Serialized;
 using AsmResolver.PE.Code;
+using AsmResolver.PE.File;
 using AsmResolver.PE.Relocations;
 
 namespace AsmResolver.DotNet.Code.Native
@@ -12,6 +14,12 @@ namespace AsmResolver.DotNet.Code.Native
         /// <inheritdoc />
         public ISegmentReference SerializeMethodBody(MethodBodySerializationContext context, MethodDefinition method)
         {
+            if (method.DeclaringModule is SerializedModuleDefinition { MixedModeSource: not null }
+                && method.MethodBody is UnresolvedMethodBody { Address: PESegmentReference address })
+            {
+                return address;
+            }
+
             // We treat any non-conventional bounded method body as a plain native method body that we
             // don't need to process further.
             if (method.MethodBody is {Address.IsBounded: true} plainBody)

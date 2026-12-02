@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using AsmResolver.PE.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Tables;
@@ -167,6 +168,38 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <inheritdoc />
+    protected override void ComputeOptionalHeaderFields(BuilderContext context, PEFile outputFile)
+    {
+        base.ComputeOptionalHeaderFields(context, outputFile);
+
+        if (context.BaseImage?.PEFile is not { } template)
+            return;
+
+        // Native instructions and data can refer to any of the original section RVAs.
+        for (int i = 0; i < context.ClonedSections.Count; i++)
+        {
+            if (context.ClonedSections[i].Rva != template.Sections[i].Rva)
+                throw new InvalidOperationException("The rebuilt PE headers or sections would move a template section.");
+        }
+
+        var header = outputFile.OptionalHeader;
+        var original = template.OptionalHeader;
+        header.SizeOfStackReserve = original.SizeOfStackReserve;
+        header.SizeOfStackCommit = original.SizeOfStackCommit;
+        header.SizeOfHeapReserve = original.SizeOfHeapReserve;
+        header.SizeOfHeapCommit = original.SizeOfHeapCommit;
+        header.MajorSubsystemVersion = original.MajorSubsystemVersion;
+        header.MinorSubsystemVersion = original.MinorSubsystemVersion;
+        header.SetDataDirectory(DataDirectoryIndex.CertificateDirectory, null);
+
+        if (outputFile.Sections.Count > 0)
+        {
+            var last = outputFile.Sections[outputFile.Sections.Count - 1];
+            header.SizeOfImage = (last.Rva + last.GetVirtualSize()).Align(header.SectionAlignment);
+        }
+    }
+
+    /// <inheritdoc />
     protected override uint GetEntryPointAddress(BuilderContext context, PEFile outputFile)
     {
         return context.Image.PEFile?.OptionalHeader.AddressOfEntryPoint
@@ -307,7 +340,29 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             context.VTableTrampolines.ApplyPatches(context.ClonedSections);
         }
 
+        if (!TrampolineVTableFixups
+            && dotNetDirectory.VTableFixups is { Count: > 0 } fixups
+            && context.BaseImage?.DotNetDirectory?.VTableFixups is { } originalFixups
+            && fixups.Rva == originalFixups.Rva)
+        {
+            if (!TryPatchSegment(context, fixups, originalFixups) || fixups.Count != originalFixups.Count)
+                throw new InvalidOperationException("The VTable fixup directory no longer fits its original layout.");
+
+            for (int i = 0; i < fixups.Count; i++)
+            {
+                var tokens = fixups[i].Tokens;
+                var originalTokens = originalFixups[i].Tokens;
+                if (tokens.Rva != originalTokens.Rva || tokens.Count != originalTokens.Count
+                    || tokens.Type != originalTokens.Type
+                    || !TryPatchSegment(context, tokens, originalTokens))
+                {
+                    throw new InvalidOperationException("The VTable fixup slots no longer fit their original layout.");
+                }
+            }
+        }
+
         // Other managed native headers.
+        AddOrPatch(dotNetDirectory.CodeManagerTable, context.BaseImage?.DotNetDirectory?.CodeManagerTable);
         AddOrPatch(dotNetDirectory.ExportAddressTable, context.BaseImage?.DotNetDirectory?.ExportAddressTable);
         AddOrPatch(dotNetDirectory.ManagedNativeHeader, context.BaseImage?.DotNetDirectory?.ManagedNativeHeader);
 
@@ -745,6 +800,17 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             if (data is null)
                 continue;
 
+            // Existing mixed-mode field data may also be addressed from native code.
+            if (data.Rva != 0
+                && (directory.Flags & DotNetDirectoryFlags.ILOnly) == 0
+                && context.BaseImage?.PEFile is { } template
+                && data.GetPhysicalSize() > 0
+                && TryPatchSegment(context, data, data.Rva, data.GetPhysicalSize()))
+            {
+                row.Data = template.GetReferenceToRva(data.Rva);
+                continue;
+            }
+
             uint requiredAlignment = TryGetRequiredFieldAlignment(context, row);
 
             if (requiredAlignment != 0)
@@ -840,7 +906,8 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
         ));
 
         // Do we fit in the existing segment?
-        if (segment.GetPhysicalSize() <= size)
+        if (segment.GetPhysicalSize() <= size
+            && segment.GetPhysicalSize() <= section.GetPhysicalSize() - (rva - section.Rva))
         {
             uint relativeOffset = rva - section.Rva;
             section.Contents = section.Contents.AsPatchedSegment().Patch(relativeOffset, segment);

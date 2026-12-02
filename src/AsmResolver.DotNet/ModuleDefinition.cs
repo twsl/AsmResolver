@@ -1294,36 +1294,53 @@ namespace AsmResolver.DotNet
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to the file system.
         /// </summary>
+        /// <remarks>
+        /// When the module was loaded from a mixed-mode PE file, the original file is used as a template.
+        /// </remarks>
         /// <param name="filePath">The output path of the manifest module file.</param>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(string filePath) =>
-            Write(filePath, new ManagedPEImageBuilder(), new ManagedPEFileBuilder());
+            Write(filePath, new ManagedPEImageBuilder(), GetDefaultFileBuilder());
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to an output stream.
         /// </summary>
+        /// <remarks>
+        /// When the module was loaded from a mixed-mode PE file, the original file is used as a template.
+        /// </remarks>
         /// <param name="outputStream">The output stream of the manifest module file.</param>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(Stream outputStream) =>
-            Write(outputStream, new ManagedPEImageBuilder(), new ManagedPEFileBuilder());
+            Write(outputStream, new ManagedPEImageBuilder(), GetDefaultFileBuilder());
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to the file system.
         /// </summary>
+        /// <remarks>
+        /// When the module was loaded from a mixed-mode PE file, the original file is used as a template.
+        /// </remarks>
         /// <param name="filePath">The output path of the manifest module file.</param>
         /// <param name="imageBuilder">The engine to use for reconstructing a PE image.</param>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(string filePath, IPEImageBuilder imageBuilder) =>
-            Write(filePath, imageBuilder, new ManagedPEFileBuilder());
+            Write(filePath, imageBuilder, GetDefaultFileBuilder());
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to an output stream.
         /// </summary>
+        /// <remarks>
+        /// When the module was loaded from a mixed-mode PE file, the original file is used as a template.
+        /// </remarks>
         /// <param name="outputStream">The output stream of the manifest module file.</param>
         /// <param name="imageBuilder">The engine to use for reconstructing a PE image.</param>
         /// <exception cref="AggregateException">Occurs when the construction of the image threw exceptions.</exception>
         public void Write(Stream outputStream, IPEImageBuilder imageBuilder) =>
-            Write(outputStream, imageBuilder, new ManagedPEFileBuilder());
+            Write(outputStream, imageBuilder, GetDefaultFileBuilder());
+
+        private IPEFileBuilder GetDefaultFileBuilder() =>
+            this is SerializedModuleDefinition { MixedModeSource: not null }
+                ? new TemplatedPEFileBuilder()
+                : new ManagedPEFileBuilder();
 
         /// <summary>
         /// Rebuilds the .NET module to a portable executable file and writes it to the file system.

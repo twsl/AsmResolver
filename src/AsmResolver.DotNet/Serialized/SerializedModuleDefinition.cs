@@ -91,6 +91,11 @@ namespace AsmResolver.DotNet.Serialized
         /// <inheritdoc />
         public override DotNetDirectory DotNetDirectory => ReaderContext.Image.DotNetDirectory!;
 
+        internal PEImage? MixedModeSource =>
+            (DotNetDirectory.Flags & DotNetDirectoryFlags.ILOnly) == 0 && ReaderContext.Image.PEFile is not null
+                ? ReaderContext.Image
+                : null;
+
         /// <summary>
         /// Gets the reading context that is used for reading the contents of the module.
         /// </summary>
