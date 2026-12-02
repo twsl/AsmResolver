@@ -231,9 +231,11 @@ namespace AsmResolver.PE.Tests.Exports
             Assert.False(baz.IsForwarder);
         }
 
-        [Fact]
+        [SkippableFact]
         public void RebuildForwarderSymbol()
         {
+            XunitHelpers.SkipIfNotMachine(MachineType.Amd64);
+
             var file = PEFile.FromBytes(Properties.Resources.ForwarderDlls_ProxyDll);
 
             // Update a forwarder name.
