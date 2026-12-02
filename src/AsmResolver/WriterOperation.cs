@@ -151,4 +151,10 @@ public enum WriterOperation
 
     /// <summary>Calculates and patches the PE checksum.</summary>
     WritePECheckSum,
+
+    /// <summary>Runs the complete module writer pipeline.</summary>
+    WriteModule,
+
+    /// <summary>Writes symbols using the built image and output token mapping.</summary>
+    WriteSymbols,
 }

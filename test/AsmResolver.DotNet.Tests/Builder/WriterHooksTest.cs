@@ -1,3 +1,8 @@
+using System;
+using System.Security.Cryptography;
+using AsmResolver.PE;
+using AsmResolver.PE.Debug;
+using AsmResolver.PE.DotNet.StrongName;
 using System.Collections.Generic;
 using System.IO;
 using AsmResolver.DotNet.Builder;
@@ -113,5 +118,48 @@ public class WriterHooksTest
         Assert.Equal(sum + (uint) image.Length, PEFile.FromBytes(image).OptionalHeader.CheckSum);
         Assert.Equal(image.LongLength, output.Position);
         Assert.Equal(new[] { "before", "after" }, events);
+    }
+
+    [Fact]
+    public void ModulePipelineRunsSymbolsBeforeLayoutAndChecksumAfterSigning()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        using var rsa = RSA.Create(1024);
+        var key = new StrongNamePrivateKey(rsa.ExportParameters(true));
+        var options = new ModuleWriteOptions
+        {
+            ImageBuilder = new ManagedPEImageBuilder(new DotNetDirectoryFactory { StrongNamePrivateKey = key }),
+            StrongNameSigner = new StrongNameSigner(key),
+            AddCheckSum = true,
+            WriteSymbols = context =>
+            {
+                Assert.NotNull(context.TokenMapping);
+                Assert.Null(context.File);
+                context.Image!.DebugData.Add(new DebugDataEntry(new RsdsDataSegment
+                {
+                    Guid = Guid.NewGuid(),
+                    Age = 1,
+                    Path = "hooked.pdb"
+                }));
+            }
+        };
+        var stages = new List<WriterOperation>();
+        var progress = new List<double>();
+        options.Operations.AfterOperation += (operation, _) => stages.Add(operation);
+        options.ProgressUpdated += progress.Add;
+
+        using var output = new MemoryStream();
+        module.WriteWithOptions(output, options);
+
+        byte[] image = output.ToArray();
+        Assert.Contains(PEImage.FromBytes(image).DebugData, entry => entry.Contents is RsdsDataSegment { Path: "hooked.pdb" });
+        Assert.NotEqual(0u, PEFile.FromBytes(image).OptionalHeader.CheckSum);
+        Assert.Equal(new[]
+        {
+            WriterOperation.CreateImage, WriterOperation.WriteSymbols, WriterOperation.CreateFile,
+            WriterOperation.WriteFile, WriterOperation.SignStrongName, WriterOperation.WritePECheckSum,
+            WriterOperation.WriteModule
+        }, stages);
+        Assert.Equal(new[] { 0d, 0.25, 0.5, 0.75, 1d }, progress);
     }
 }

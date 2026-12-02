@@ -620,11 +620,17 @@ namespace AsmResolver.PE.File
         /// </summary>
         /// <param name="writer">The output stream to write to.</param>
         /// <param name="options">Callbacks for this serialization.</param>
-        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options)
+        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options) =>
+            Write(writer, options, AddCheckSum);
+
+        /// <summary>Writes the PE file with independently configured serialization and checksum settings.</summary>
+        /// <param name="writer">The output stream to write to.</param>
+        /// <param name="options">Callbacks for this serialization.</param>
+        /// <param name="addCheckSum">Whether to calculate and patch the checksum immediately after serialization.</param>
+        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options, bool addCheckSum)
         {
             if (options is null)
                 throw new ArgumentNullException(nameof(options));
-            bool addCheckSum = AddCheckSum;
             if (addCheckSum && !writer.BaseStream.CanRead)
                 throw new ArgumentException("Checksum calculation requires a readable output stream.", nameof(writer));
 
