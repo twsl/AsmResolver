@@ -599,29 +599,64 @@ namespace AsmResolver.PE.File
         public void Write(Stream stream) => Write(new BinaryStreamWriter(stream));
 
         /// <summary>
+        /// Gets or sets callbacks used during layout and serialization.
+        /// </summary>
+        public WriterOptions<PEFileWriterContext> WriteOptions { get; set; } = new();
+
+        /// <summary>
         /// Writes the PE file to the provided output stream.
         /// </summary>
         /// <param name="writer">The output stream to write to.</param>
-        public void Write(BinaryStreamWriter writer)
+        public void Write(BinaryStreamWriter writer) => Write(writer, WriteOptions);
+
+        /// <summary>
+        /// Writes the PE file with callbacks scoped to this serialization.
+        /// </summary>
+        /// <param name="writer">The output stream to write to.</param>
+        /// <param name="options">Callbacks for this serialization.</param>
+        public void Write(BinaryStreamWriter writer, WriterOptions<PEFileWriterContext> options)
         {
+            if (options is null)
+                throw new ArgumentNullException(nameof(options));
+            var context = new PEFileWriterContext(this, writer, null);
+            options.Notify(WriterOperation.WriteFile, true, context);
+            options.Notify(WriterOperation.Layout, true, context);
             UpdateHeaders();
+            options.Notify(WriterOperation.Layout, false, context);
 
             // Dos header.
+            options.Notify(WriterOperation.WriteDosHeader, true, context);
             DosHeader.Write(writer);
+            options.Notify(WriterOperation.WriteDosHeader, false, context);
 
             // NT headers
+            options.Notify(WriterOperation.WriteNtHeaders, true, context);
             writer.Offset = DosHeader.NextHeaderOffset;
             writer.WriteUInt32(ValidPESignature);
+            options.Notify(WriterOperation.WriteCoffHeader, true, context);
             FileHeader.Write(writer);
+            options.Notify(WriterOperation.WriteCoffHeader, false, context);
+            options.Notify(WriterOperation.WriteOptionalHeader, true, context);
             OptionalHeader.Write(writer);
+            options.Notify(WriterOperation.WriteOptionalHeader, false, context);
+            options.Notify(WriterOperation.WriteNtHeaders, false, context);
 
             // Section headers.
+            options.Notify(WriterOperation.WriteSectionHeaders, true, context);
             writer.Offset = OptionalHeader.Offset + FileHeader.SizeOfOptionalHeader;
             for (int i = 0; i < Sections.Count; i++)
+            {
+                var sectionContext = new PEFileWriterContext(this, writer, i);
+                options.Notify(WriterOperation.WriteSectionHeader, true, sectionContext);
                 Sections[i].CreateHeader().Write(writer);
+                options.Notify(WriterOperation.WriteSectionHeader, false, sectionContext);
+            }
+            options.Notify(WriterOperation.WriteSectionHeaders, false, context);
 
             // Data between section headers and sections.
+            options.Notify(WriterOperation.WriteExtraSectionData, true, context);
             ExtraSectionData?.Write(writer);
+            options.Notify(WriterOperation.WriteExtraSectionData, false, context);
 
             // Sections.
             writer.Offset = OptionalHeader.SizeOfHeaders;
@@ -629,12 +664,18 @@ namespace AsmResolver.PE.File
             {
                 var section = Sections[i];
                 writer.Offset = section.Offset;
+                var sectionContext = new PEFileWriterContext(this, writer, i);
+                options.Notify(WriterOperation.WriteSection, true, sectionContext);
                 section.Contents?.Write(writer);
                 writer.Align(OptionalHeader.FileAlignment);
+                options.Notify(WriterOperation.WriteSection, false, sectionContext);
             }
 
             // EOF Data.
+            options.Notify(WriterOperation.WriteEofData, true, context);
             EofData?.Write(writer);
+            options.Notify(WriterOperation.WriteEofData, false, context);
+            options.Notify(WriterOperation.WriteFile, false, context);
         }
 
         /// <summary>

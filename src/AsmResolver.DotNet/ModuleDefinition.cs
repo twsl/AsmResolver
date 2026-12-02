@@ -1363,6 +1363,23 @@ namespace AsmResolver.DotNet
         }
 
         /// <summary>
+        /// Rebuilds the module with independently configured image and file builders and serialization callbacks.
+        /// </summary>
+        /// <param name="outputStream">The stream receiving the PE file.</param>
+        /// <param name="imageBuilder">The builder for the intermediate PE image.</param>
+        /// <param name="fileBuilder">The builder for the PE file layout.</param>
+        /// <param name="writeOptions">Callbacks for this file serialization.</param>
+        public void Write(
+            Stream outputStream,
+            IPEImageBuilder imageBuilder,
+            IPEFileBuilder fileBuilder,
+            WriterOptions<PEFileWriterContext> writeOptions)
+        {
+            var file = ToPEImage(imageBuilder).ToPEFile(fileBuilder);
+            file.Write(new BinaryStreamWriter(outputStream), writeOptions);
+        }
+
+        /// <summary>
         /// Rebuilds the .NET module to a portable executable file and returns the IPEImage.
         /// </summary>
         /// <returns>IPEImage built using <see cref="ManagedPEImageBuilder"/> by default</returns>

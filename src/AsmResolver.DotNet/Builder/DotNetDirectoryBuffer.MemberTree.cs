@@ -421,11 +421,15 @@ namespace AsmResolver.DotNet.Builder
             }
         }
 
+        /// <summary>Gets or sets the callbacks used for method-body serialization.</summary>
+        public WriterOptions<MethodBodyWriterContext> MethodBodyOptions { get; set; } = new();
+
         private void FinalizeMethods(ref bool paramPtrRequired)
         {
             var definitionTable = Metadata.TablesStream.GetTable<MethodDefinitionRow>(TableIndex.Method);
             var context = new MethodBodySerializationContext(this, SymbolsProvider, ErrorListener);
 
+            var options = MethodBodyOptions;
             uint paramList = 1;
 
             for (uint rid = 1; rid <= definitionTable.Count; rid++)
@@ -434,9 +438,12 @@ namespace AsmResolver.DotNet.Builder
                 var method = _tokenMapping.GetMethodByToken(newToken)!;
 
                 // Serialize method body and update column.
-                ref var row = ref definitionTable.GetRowRef(rid);
-                row.Body = MethodBodySerializer.SerializeMethodBody(context, method);
-                row.ParameterList = paramList;
+                var bodyContext = new MethodBodyWriterContext(this, method, newToken);
+                options.Notify(WriterOperation.SerializeMethodBody, true, bodyContext);
+                var body = MethodBodySerializer.SerializeMethodBody(context, method);
+                definitionTable.GetRowRef(rid).Body = body;
+                definitionTable.GetRowRef(rid).ParameterList = paramList;
+                options.Notify(WriterOperation.SerializeMethodBody, false, bodyContext);
 
                 // Finalize parameters.
                 FinalizeParametersInMethod(method, ref paramList, ref paramPtrRequired);

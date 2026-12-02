@@ -75,17 +75,26 @@ namespace AsmResolver.DotNet.Builder
             set;
         }
 
+        /// <summary>
+        /// Gets or sets the callbacks used by this builder.
+        /// </summary>
+        public WriterOptions<PEImageWriterContext> Options { get; set; } = new();
+
         /// <inheritdoc />
         public PEImageBuildResult CreateImage(ModuleDefinition module)
         {
+            var options = Options;
+            options.Notify(WriterOperation.CreateImage, true, new PEImageWriterContext(module, null, null));
             var context = new PEImageBuildContext(ErrorListener);
 
             PEImage? image = null;
             ITokenMapping? tokenMapping = null;
 
+            bool completed = false;
             try
             {
                 // Create basic PE image skeleton.
+                options.Notify(WriterOperation.CreateImageSkeleton, true, new PEImageWriterContext(module, image, tokenMapping));
                 image = new PEImage
                 {
                     MachineType = module.MachineType,
@@ -97,8 +106,11 @@ namespace AsmResolver.DotNet.Builder
                     TimeDateStamp = module.TimeDateStamp
                 };
 
+                options.Notify(WriterOperation.CreateImageSkeleton, false, new PEImageWriterContext(module, image, tokenMapping));
+
                 // Construct new .NET directory.
                 var symbolProvider = new NativeSymbolsProvider();
+                options.Notify(WriterOperation.BuildManagedDirectory, true, new PEImageWriterContext(module, image, tokenMapping));
                 var result = DotNetDirectoryFactory.CreateDotNetDirectory(
                     module,
                     symbolProvider,
@@ -106,11 +118,17 @@ namespace AsmResolver.DotNet.Builder
                 image.DotNetDirectory = result.Directory;
                 tokenMapping = result.TokenMapping;
 
+                options.Notify(WriterOperation.BuildManagedDirectory, false, new PEImageWriterContext(module, image, tokenMapping));
+
                 // Copy any collected imported native symbol over to the image.
+                options.Notify(WriterOperation.CopyImports, true, new PEImageWriterContext(module, image, tokenMapping));
                 foreach (var import in symbolProvider.GetImportedModules())
                     image.Imports.Add(import);
 
+                options.Notify(WriterOperation.CopyImports, false, new PEImageWriterContext(module, image, tokenMapping));
+
                 // Copy any collected exported native symbols over to the image.
+                options.Notify(WriterOperation.CopyExports, true, new PEImageWriterContext(module, image, tokenMapping));
                 var exportedSymbols = symbolProvider.GetExportedSymbols(out uint baseOrdinal).ToArray();
                 if (exportedSymbols.Length > 0)
                 {
@@ -125,14 +143,21 @@ namespace AsmResolver.DotNet.Builder
                         image.Exports.Entries.Add(export);
                 }
 
+                options.Notify(WriterOperation.CopyExports, false, new PEImageWriterContext(module, image, tokenMapping));
+
                 // Copy any collected base relocations over to the image.
+                options.Notify(WriterOperation.CopyRelocations, true, new PEImageWriterContext(module, image, tokenMapping));
                 foreach (var relocation in symbolProvider.GetBaseRelocations())
                     image.Relocations.Add(relocation);
 
+                options.Notify(WriterOperation.CopyRelocations, false, new PEImageWriterContext(module, image, tokenMapping));
+
                 // Copy over debug data.
+                options.Notify(WriterOperation.CopyDebugData, true, new PEImageWriterContext(module, image, tokenMapping));
                 for (int i = 0; i < module.DebugData.Count; i++)
                     image.DebugData.Add(module.DebugData[i]);
-
+                options.Notify(WriterOperation.CopyDebugData, false, new PEImageWriterContext(module, image, tokenMapping));
+                completed = true;
             }
             catch (Exception ex)
             {
@@ -141,6 +166,8 @@ namespace AsmResolver.DotNet.Builder
             }
 
             tokenMapping ??= new TokenMapping();
+            if (image is not null && completed)
+                options.Notify(WriterOperation.CreateImage, false, new PEImageWriterContext(module, image, tokenMapping));
             return new PEImageBuildResult(image, context.ErrorListener, tokenMapping);
         }
     }
