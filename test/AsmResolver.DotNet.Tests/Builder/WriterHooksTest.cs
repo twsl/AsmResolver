@@ -73,4 +73,45 @@ public class WriterHooksTest
         Assert.Contains("body", milestones);
         Assert.Equal(new[] { "sections", "layout", "written" }, milestones.GetRange(milestones.Count - 3, 3));
     }
+
+    [Fact]
+    public void CheckSumCoversAnImageWithAnOddLengthAndIgnoresTheExistingField()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        var file = new ManagedPEFileBuilder().CreateFile(module.ToPEImage());
+        file.AddCheckSum = true;
+        file.EofData = new DataSegment(new byte[] { 0xAB });
+        file.OptionalHeader.CheckSum = 0xFFFFFFFF;
+        var events = new List<string>();
+        file.WriteOptions.BeforeOperation += (operation, _) =>
+        {
+            if (operation == WriterOperation.WritePECheckSum)
+                events.Add("before");
+        };
+        file.WriteOptions.AfterOperation += (operation, _) =>
+        {
+            if (operation == WriterOperation.WritePECheckSum)
+                events.Add("after");
+        };
+
+        using var output = new MemoryStream();
+        file.Write(output);
+
+        byte[] image = output.ToArray();
+        int checksumOffset = (int) file.OptionalHeader.Offset + 64;
+        uint sum = 0;
+        for (int i = 0; i < image.Length; i += 2)
+        {
+            if (i == checksumOffset || i == checksumOffset + 2)
+                continue;
+
+            sum += i + 1 == image.Length ? image[i] : (uint) (image[i] | image[i + 1] << 8);
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        }
+
+        Assert.Equal(1, image.Length % 2);
+        Assert.Equal(sum + (uint) image.Length, PEFile.FromBytes(image).OptionalHeader.CheckSum);
+        Assert.Equal(image.LongLength, output.Position);
+        Assert.Equal(new[] { "before", "after" }, events);
+    }
 }

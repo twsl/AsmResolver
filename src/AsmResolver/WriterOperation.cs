@@ -148,4 +148,7 @@ public enum WriterOperation
 
     /// <summary>Sorts generic parameters, assigns their tokens, and emits their constraints and custom attributes.</summary>
     FinalizeGenericParameters,
+
+    /// <summary>Calculates and patches the PE checksum.</summary>
+    WritePECheckSum,
 }
