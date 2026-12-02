@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.IO;
+using System.Linq;
 using AsmResolver.PE.File;
 using Xunit;
 
@@ -19,6 +21,7 @@ public static class XunitHelpers
         bool compatible = IsRunningOnCompatible(machine);
 
         Skip.IfNot(compatible, $"Test requires a {machine}-compatible architecture to run.");
+        SkipIfNativeExecutionUnavailable();
     }
 
     public static void SkipIfNotX86OrX64() => SkipIfNotMachine(MachineType.I386);
@@ -26,4 +29,16 @@ public static class XunitHelpers
     public static void SkipIfNotX64() => SkipIfNotMachine(MachineType.Amd64);
 
     public static void SkipIfNotArm64() => SkipIfNotMachine(MachineType.Arm64);
+
+    public static void SkipIfNativeExecutionUnavailable()
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            return;
+
+        string? path = Environment.GetEnvironmentVariable("PATH");
+        bool wineAvailable = path?.Split(Path.PathSeparator).Any(directory =>
+            File.Exists(Path.Combine(directory, "wine")) || File.Exists(Path.Combine(directory, "wine64"))) == true;
+
+        Skip.IfNot(wineAvailable, "Running native PE tests requires Windows or Wine.");
+    }
 }

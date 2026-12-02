@@ -282,9 +282,11 @@ public class TemplatedPEFileBuilderTest : IClassFixture<TemporaryDirectoryFixtur
         Assert.Equal(image.Exports.Entries.Select(x => x.Name), newImage.Exports.Entries.Select(x => x.Name));
     }
 
-    [Fact]
+    [SkippableFact]
     public void RoundTripTlsShouldPreserveContents()
     {
+        XunitHelpers.SkipIfNotMachine(MachineType.Amd64);
+
         // https://github.com/Washi1337/AsmResolver/issues/706
 
         var image = PEImage.FromBytes(Properties.Resources.TlsTest_x64, TestReaderParameters);
