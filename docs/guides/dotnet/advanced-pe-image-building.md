@@ -389,3 +389,33 @@ Callbacks run synchronously in registration order. An after callback runs when
 its operation completes. Exceptions inside image construction are reported to
 its diagnostic listener. Keep mutable callback state scoped to a single write
 when reusing builders.
+
+
+### Complete module writes
+
+Use `ModuleDefinition.WriteWithOptions` when a caller needs one context for the
+whole write. Its image, token map, and file become available as their builders
+finish. `Operations` reports module-level phases, while the builders' options
+expose individual operations. `ProgressUpdated` reports stage completion.
+
+The pipeline builds the image, invokes `WriteSymbols` when configured, builds
+and serializes the file, runs the configured strong-name signer, and patches
+the PE checksum when requested. A signing key requires the corresponding
+strong-name space in the image. Signing and checksum calculation require a
+readable, writable, seekable destination.
+
+Supply a `WriteSymbols` callback to emit symbols using the output token map.
+`ModuleWriteContext.WritePortablePdb` serializes caller-provided portable PDB
+metadata to a separate stream and updates the PE's CodeView entry. The callback
+supplies the debug records and ensures their tokens match the output module.
+
+For finer control, `DotNetDirectoryFactory.MetadataTableOptions` exposes
+individual table buffers before they flush and physical rows after they flush.
+Definition token allocation and method finalization are separate boundaries.
+`ManagedPEFileBuilder.TextSectionOptions` lets callers change managed segments
+before attaching them to the text section.
+
+For template-based writes, `KeepExtraPEData` copies trailing bytes to the new
+image, `KeepWin32Resources` rebuilds resources from the template, and
+`ReuseTemplateSpace` controls whether rebuilt data can occupy its original
+storage or must go in auxiliary sections.
