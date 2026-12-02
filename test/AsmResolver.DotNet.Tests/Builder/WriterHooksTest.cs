@@ -162,4 +162,25 @@ public class WriterHooksTest
         }, stages);
         Assert.Equal(new[] { 0d, 0.25, 0.5, 0.75, 1d }, progress);
     }
+
+    [Fact]
+    public void CanAddSegmentsBeforeTheManagedTextSectionIsAttached()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        var fileBuilder = new ManagedPEFileBuilder();
+        byte[] marker = { 0x54, 0x45, 0x53, 0x54 };
+        var segment = new DataSegment(marker);
+        fileBuilder.TextSectionOptions.AfterOperation += (operation, context) =>
+        {
+            if (operation == WriterOperation.ComposeManagedSegments)
+                context.ManagedSegments!.Add(segment, 4);
+        };
+
+        using var output = new MemoryStream();
+        module.Write(output, new ManagedPEImageBuilder(), fileBuilder);
+
+        byte[] image = output.ToArray();
+        Assert.True(segment.Offset > 0);
+        Assert.Equal(marker, image.AsSpan((int) segment.Offset, marker.Length).ToArray());
+    }
 }

@@ -157,4 +157,10 @@ public enum WriterOperation
 
     /// <summary>Writes symbols using the built image and output token mapping.</summary>
     WriteSymbols,
+
+    /// <summary>Composes the CLR directory, metadata, method, and resource segments.</summary>
+    ComposeManagedSegments,
+
+    /// <summary>Attaches managed and native content to the text section.</summary>
+    AttachTextSectionSegments,
 }
