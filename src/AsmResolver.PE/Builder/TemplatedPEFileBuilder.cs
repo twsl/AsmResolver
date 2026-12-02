@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.IO;
+using AsmResolver.IO;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Tables;
@@ -95,6 +97,17 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <summary>
+    /// Gets or sets whether to copy trailing data from the template after the output sections.
+    /// This does not preserve an Authenticode signature.
+    /// </summary>
+    public bool KeepExtraPEData { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether to rebuild resources from the template instead of the input image.
+    /// </summary>
+    public bool KeepWin32Resources { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the imports directory of the new file is supposed to be reconstructed
     /// and that the old, existing imports directory should be patched and rewired via trampolines.
     /// </summary>
@@ -164,6 +177,19 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             sections.Add(auxRelocSection);
 
         return sections;
+    }
+
+    /// <inheritdoc />
+    protected override void ComputeHeaderFields(BuilderContext context, PEFile outputFile)
+    {
+        if (KeepExtraPEData && context.BaseImage?.PEFile?.EofData is { } overlay)
+        {
+            using var copy = new MemoryStream();
+            overlay.Write(new BinaryStreamWriter(copy));
+            outputFile.EofData = new DataSegment(copy.ToArray());
+        }
+
+        base.ComputeHeaderFields(context, outputFile);
     }
 
     /// <inheritdoc />
@@ -502,6 +528,15 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     {
         CreateDotNetDirectories(context);
         base.CreateDataDirectoryBuffers(context);
+    }
+
+    /// <inheritdoc />
+    protected override void CreateResourcesDirectory(BuilderContext context)
+    {
+        if (!KeepWin32Resources || context.BaseImage is null)
+            base.CreateResourcesDirectory(context);
+        else if (context.BaseImage.Resources is { } originalResources)
+            context.ResourceDirectory.AddDirectory(originalResources);
     }
 
     /// <inheritdoc />

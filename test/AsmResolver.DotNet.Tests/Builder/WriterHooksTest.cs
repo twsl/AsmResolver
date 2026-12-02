@@ -8,6 +8,7 @@ using System.IO;
 using AsmResolver.DotNet.Builder;
 using AsmResolver.PE.Builder;
 using AsmResolver.PE.File;
+using AsmResolver.PE.Win32Resources;
 using Xunit;
 
 namespace AsmResolver.DotNet.Tests.Builder;
@@ -182,5 +183,41 @@ public class WriterHooksTest
         byte[] image = output.ToArray();
         Assert.True(segment.Offset > 0);
         Assert.Equal(marker, image.AsSpan((int) segment.Offset, marker.Length).ToArray());
+    }
+
+    [Fact]
+    public void TemplatedWriterCanPreserveOriginalResourcesAndTrailingData()
+    {
+        var module = ModuleDefinition.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+        var original = module.ToPEImage();
+        byte[] resource = { 1, 2, 3 };
+        byte[] overlay = { 4, 5, 6 };
+        original.Resources = new ResourceDirectory(0u);
+        original.Resources.Entries.Add(new ResourceData(1u, new DataSegment(resource)));
+
+        var template = new ManagedPEFileBuilder().CreateFile(original);
+        template.EofData = new DataSegment(overlay);
+        using var templateStream = new MemoryStream();
+        template.Write(templateStream);
+        var serializedTemplate = PEFile.FromBytes(templateStream.ToArray());
+
+        var replacement = module.ToPEImage();
+        replacement.Resources = null;
+        var builder = new TemplatedPEFileBuilder(ThrowErrorListener.Instance, serializedTemplate)
+        {
+            KeepExtraPEData = true,
+            KeepWin32Resources = true
+        };
+        var file = builder.CreateFile(replacement);
+        using var output = new MemoryStream();
+        file.Write(output);
+
+        byte[] image = output.ToArray();
+        Assert.Equal(overlay, image.AsSpan(image.Length - overlay.Length).ToArray());
+        var outputResources = PEImage.FromBytes(image).Resources;
+        Assert.NotNull(outputResources);
+        var outputResource = Assert.IsAssignableFrom<ResourceData>(Assert.Single(outputResources.Entries));
+        var contents = Assert.IsAssignableFrom<IReadableSegment>(outputResource.Contents);
+        Assert.Equal(resource, contents.CreateReader().ReadToEnd());
     }
 }
