@@ -635,7 +635,7 @@ namespace AsmResolver.PE.File
         /// Occurs when the stream does not support reading, writing and seeking, or when the stream does not contain a
         /// valid checksum field.
         /// </exception>
-        public uint UpdateChecksum(Stream stream)
+        public uint CalculateChecksum(Stream stream)
         {
             if (stream is null)
                 throw new ArgumentNullException(nameof(stream));

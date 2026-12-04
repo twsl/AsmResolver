@@ -59,7 +59,7 @@ namespace AsmResolver.PE.Builder
         {
             using var stream = new MemoryStream();
             peFile.Write(stream);
-            peFile.UpdateChecksum(stream);
+            peFile.CalculateChecksum(stream);
         }
 
         /// <summary>

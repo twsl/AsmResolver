@@ -87,7 +87,7 @@ namespace AsmResolver.PE.DotNet.StrongName
             if (updateChecksum)
             {
                 imageStream.Flush();
-                file.UpdateChecksum(imageStream);
+                file.CalculateChecksum(imageStream);
             }
         }
 

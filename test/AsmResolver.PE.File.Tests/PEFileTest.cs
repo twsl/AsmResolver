@@ -28,7 +28,7 @@ namespace AsmResolver.PE.File.Tests
         [InlineData(8191)]
         [InlineData(8192)]
         [InlineData(8193)]
-        public void UpdateChecksumMatchesDnlibReference(int overlayLength)
+        public void CalculateChecksumMatchesDnlibReference(int overlayLength)
         {
             byte[] original = Properties.Resources.HelloWorld;
             byte[] overlay = Enumerable.Range(1, overlayLength).Select(x => (byte) x).ToArray();
@@ -43,7 +43,7 @@ namespace AsmResolver.PE.File.Tests
             using var stream = new MemoryStream(bytes);
             stream.Position = 7;
 
-            uint actual = file.UpdateChecksum(stream);
+            uint actual = file.CalculateChecksum(stream);
             byte[] result = stream.ToArray();
 
             Assert.Equal(7, stream.Position);
@@ -53,7 +53,7 @@ namespace AsmResolver.PE.File.Tests
         }
 
         [Fact]
-        public void UpdateChecksumHandlesShortReads()
+        public void CalculateChecksumHandlesShortReads()
         {
             byte[] original = Properties.Resources.HelloWorld;
             byte[] bytes = original.Concat(new byte[] { 1, 2, 3, 4, 5 }).ToArray();
@@ -62,25 +62,25 @@ namespace AsmResolver.PE.File.Tests
                 + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
 
             using var stream = new ShortReadMemoryStream(bytes, 3);
-            uint actual = file.UpdateChecksum(stream);
+            uint actual = file.CalculateChecksum(stream);
 
             Assert.Equal(PEChecksumTestUtils.Calculate(stream.ToArray(), checksumOffset), actual);
         }
 
         [Fact]
-        public void UpdateChecksumRequiresReadableWritableSeekableStream()
+        public void CalculateChecksumRequiresReadableWritableSeekableStream()
         {
             var file = PEFile.FromBytes(Properties.Resources.HelloWorld);
             using var stream = new MemoryStream(Properties.Resources.HelloWorld, writable: false);
-            Assert.Throws<ArgumentException>(() => file.UpdateChecksum(stream));
+            Assert.Throws<ArgumentException>(() => file.CalculateChecksum(stream));
         }
 
         [Fact]
-        public void UpdateChecksumRejectsStreamWithoutChecksumField()
+        public void CalculateChecksumRejectsStreamWithoutChecksumField()
         {
             var file = PEFile.FromBytes(Properties.Resources.HelloWorld);
             using var stream = new MemoryStream();
-            Assert.Throws<ArgumentException>(() => file.UpdateChecksum(stream));
+            Assert.Throws<ArgumentException>(() => file.CalculateChecksum(stream));
         }
 
         private sealed class ShortReadMemoryStream(byte[] buffer, int maxReadSize) : MemoryStream(buffer)
