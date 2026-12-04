@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using AsmResolver.PE.DotNet;
 using AsmResolver.PE.DotNet.Metadata;
@@ -27,39 +26,51 @@ namespace AsmResolver.PE.Builder
         where TContext : PEFileBuilderContext
     {
         /// <summary>
-        /// Gets or sets a value indicating whether a PE checksum should be calculated when the file is built.
+        /// Gets or sets a value indicating whether a PE checksum should be calculated when the file is written.
         /// </summary>
         /// <remarks>
         /// The checksum is calculated over the serialized file and is therefore only valid as long as the file is not
-        /// modified after building. When strong-name signing the file, use
-        /// <see cref="StrongNameSigner"/>, which recalculates the checksum after applying the signature.
+        /// modified after writing. When strong-name signing the file, use <see cref="StrongNameSigner"/>, which
+        /// recalculates the checksum after applying the signature.
         /// </remarks>
         public bool CalculateChecksum { get; set; }
+
+        /// <summary>
+        /// Gets or sets the callbacks used by this builder.
+        /// </summary>
+        public WriterOptions<PEFileBuildWriterContext<TContext>> Options { get; set; } = new();
+
+        /// <summary>Gets or sets the serialization callbacks assigned to each constructed PE file.</summary>
+        public WriterOptions<PEFileWriterContext> WriteOptions { get; set; } = new();
 
         /// <inheritdoc />
         public virtual PEFile CreateFile(PEImage image)
         {
             var context = CreateContext(image);
             var peFile = CreateOutputFile(context);
+            peFile.WriteOptions = WriteOptions;
+            if (CalculateChecksum)
+                peFile.AddCheckSum = true;
 
+            var options = Options;
+            var writerContext = new PEFileBuildWriterContext<TContext>(context, peFile);
+            options.Notify(WriterOperation.CreateFile, true, writerContext);
+
+            options.Notify(WriterOperation.BuildDataDirectories, true, writerContext);
             CreateDataDirectoryBuffers(context);
+            options.Notify(WriterOperation.BuildDataDirectories, false, writerContext);
 
+            options.Notify(WriterOperation.CreateSections, true, writerContext);
             foreach (var section in CreateSections(context))
                 peFile.Sections.Add(section);
+            options.Notify(WriterOperation.CreateSections, false, writerContext);
 
+            options.Notify(WriterOperation.ComputeHeaders, true, writerContext);
             ComputeHeaderFields(context, peFile);
+            options.Notify(WriterOperation.ComputeHeaders, false, writerContext);
 
-            if (CalculateChecksum)
-                ComputeChecksum(peFile);
-
+            options.Notify(WriterOperation.CreateFile, false, writerContext);
             return peFile;
-        }
-
-        private static void ComputeChecksum(PEFile peFile)
-        {
-            using var stream = new MemoryStream();
-            peFile.Write(stream);
-            peFile.CalculateChecksum(stream);
         }
 
         /// <summary>

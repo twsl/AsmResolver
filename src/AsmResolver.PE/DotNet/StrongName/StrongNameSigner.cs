@@ -28,6 +28,9 @@ namespace AsmResolver.PE.DotNet.StrongName
             get;
         }
 
+        /// <summary>Gets or sets callbacks surrounding strong-name signing.</summary>
+        public WriterOptions<StrongNameWriterContext> Options { get; set; } = new();
+
         /// <summary>
         /// Finalizes a delay-signed PE image and updates its PE checksum.
         /// </summary>
@@ -50,6 +53,9 @@ namespace AsmResolver.PE.DotNet.StrongName
         /// <exception cref="ArgumentException">Occurs when the image does not contain a strong name directory of the right size.</exception>
         public void SignImage(Stream imageStream, AssemblyHashAlgorithm hashAlgorithm, bool updateChecksum)
         {
+            var options = Options;
+            var context = new StrongNameWriterContext(imageStream, hashAlgorithm);
+            options.Notify(WriterOperation.SignStrongName, true, context);
             imageStream.Position = 0;
             using var streamCopy = new MemoryStream();
             imageStream.CopyTo(streamCopy);
@@ -89,6 +95,8 @@ namespace AsmResolver.PE.DotNet.StrongName
                 imageStream.Flush();
                 file.CalculateChecksum(imageStream);
             }
+
+            options.Notify(WriterOperation.SignStrongName, false, context);
         }
 
         private byte[] GetHashToSign(

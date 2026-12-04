@@ -340,3 +340,82 @@ if (!result.HasFailed)
     file.Write("output.exe");
 }
 ```
+
+
+## Writer callbacks
+
+Configure each builder independently with its `Options` property. Subscribe to
+`BeforeOperation` or `AfterOperation` and select the operations you need. The
+callback context gives access to the working objects at that stage.
+
+```csharp
+var directoryFactory = new DotNetDirectoryFactory();
+var imageBuilder = new ManagedPEImageBuilder(directoryFactory);
+var fileBuilder = new ManagedPEFileBuilder();
+
+fileBuilder.Options.AfterOperation += (operation, context) =>
+{
+    if (operation == WriterOperation.CreateSections)
+        context.File.Sections[0].Name = ".custom";
+};
+
+var writeOptions = new WriterOptions<PEFileWriterContext>();
+writeOptions.AfterOperation += (operation, context) =>
+{
+    if (operation == WriterOperation.Layout)
+        Console.WriteLine(context.File.Sections[0].Rva);
+};
+
+module.Write(outputStream, imageBuilder, fileBuilder, writeOptions);
+```
+
+- Use the directory factory's options for discovery, table definition and
+  finalization, resources, and metadata stream materialization. Use
+  `MethodBodyOptions` to access the assigned token and change the emitted row
+  for an individual method. Preserve token identities and table relationships
+  once other references have been encoded.
+- Use the image builder's options to modify the in-progress image or inspect
+  the final token mapping. Directory and image context values become available
+  as those objects are constructed.
+- Add or resize sections after `CreateSections` on the file builder, before it
+  computes headers and directory RVAs. At the final `Layout` callback during
+  serialization, keep segment sizes and alignments fixed. Serialization hooks
+  expose the writer and, for individual section operations, the section index.
+- Use `StrongNameSigner.Options` to run a callback before hashing or after
+  signing a serialized image. Call the signer after any edits to the bytes
+  covered by the signature.
+
+Callbacks run synchronously in registration order. An after callback runs when
+its operation completes. Exceptions inside image construction are reported to
+its diagnostic listener. Keep mutable callback state scoped to a single write
+when reusing builders.
+
+
+### Complete module writes
+
+Use `ModuleDefinition.WriteWithOptions` when a caller needs one context for the
+whole write. Its image, token map, and file become available as their builders
+finish. `Operations` reports module-level phases, while the builders' options
+expose individual operations. `ProgressUpdated` reports stage completion.
+
+The pipeline builds the image, invokes `WriteSymbols` when configured, builds
+and serializes the file, runs the configured strong-name signer, and patches
+the PE checksum when requested. A signing key requires the corresponding
+strong-name space in the image. Signing and checksum calculation require a
+readable, writable, seekable destination.
+
+Supply a `WriteSymbols` callback to emit symbols using the output token map.
+`ModuleWriteContext.WritePortablePdb` serializes caller-provided portable PDB
+metadata to a separate stream and updates the PE's CodeView entry. The callback
+supplies the debug records and ensures their tokens match the output module.
+
+For finer control, `DotNetDirectoryFactory.MetadataTableOptions` exposes
+individual table buffers before they flush and physical rows after they flush.
+Definition token allocation and method finalization are separate boundaries.
+`ManagedPEFileBuilder.TextSectionOptions` lets callers change managed segments
+before attaching them to the text section.
+
+For template-based writes, `KeepExtraPEData` copies trailing bytes to the new
+image, `KeepWin32Resources` rebuilds resources from the template, and
+`ReuseTemplateSpace` controls whether rebuilt data can occupy its original
+storage or must go in auxiliary sections.

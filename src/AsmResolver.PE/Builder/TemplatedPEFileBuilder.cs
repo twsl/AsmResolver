@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
+using AsmResolver.IO;
 using AsmResolver.PE.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata;
@@ -97,14 +99,20 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     }
 
     /// <summary>
+    /// Gets or sets whether rebuilt directories can reuse their original storage in the template.
+    /// When disabled, rebuilt data is placed in auxiliary sections.
+    /// </summary>
+    public bool ReuseTemplateSpace { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether data appended after the original PE sections is copied to the
-    /// end of the rebuilt file.
+    /// end of the rebuilt file. This does not preserve an Authenticode signature.
     /// </summary>
     public bool KeepExtraPEData { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the original Win32 resource directory is preserved verbatim.
-    /// When enabled, changes to <see cref="PEImage.Resources"/> are ignored.
+    /// Gets or sets a value indicating whether the Win32 resources of the template file are preserved instead of
+    /// rebuilding them from the input image. When enabled, changes to <see cref="PEImage.Resources"/> are ignored.
     /// </summary>
     public bool KeepWin32Resources { get; set; }
 
@@ -152,7 +160,7 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             ? PEImage.FromFile(baseFile, new PEReaderParameters(EmptyErrorListener.Instance))
             : null;
 
-        return new BuilderContext(image, baseImage);
+        return new BuilderContext(image, baseImage) { ReuseTemplateSpace = ReuseTemplateSpace };
     }
 
     /// <inheritdoc />
@@ -206,10 +214,11 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     /// <inheritdoc />
     protected override void ComputeHeaderFields(BuilderContext context, PEFile outputFile)
     {
-        if (KeepExtraPEData && context.BaseImage?.PEFile?.EofData is IReadableSegment data)
+        if (KeepExtraPEData && context.BaseImage?.PEFile?.EofData is { } overlay)
         {
-            var reader = data.CreateReader();
-            outputFile.EofData = reader.ReadSegment(reader.Length);
+            using var copy = new MemoryStream();
+            overlay.Write(new BinaryStreamWriter(copy));
+            outputFile.EofData = new DataSegment(copy.ToArray());
         }
 
         base.ComputeHeaderFields(context, outputFile);
@@ -287,7 +296,7 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
 
         header.SetDataDirectory(DataDirectoryIndex.ExportDirectory, !context.ExportDirectory.IsEmpty ? context.ExportDirectory : null);
         header.SetDataDirectory(DataDirectoryIndex.DebugDirectory, !context.DebugDirectory.IsEmpty ? context.DebugDirectory : null);
-        if (KeepWin32Resources && context.BaseImage?.PEFile is { } template)
+        if (KeepWin32Resources && context.ReuseTemplateSpace && context.BaseImage?.PEFile is { } template)
         {
             header.DataDirectories[(int) DataDirectoryIndex.ResourceDirectory] =
                 template.OptionalHeader.GetDataDirectory(DataDirectoryIndex.ResourceDirectory);
@@ -572,8 +581,11 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     protected virtual PESection? CreateAuxRsrcSection(BuilderContext context)
     {
         // Do we have any resources to add?
-        if ((KeepWin32Resources && context.BaseImage?.PEFile is not null) || context.ResourceDirectory.IsEmpty)
+        if ((KeepWin32Resources && context.ReuseTemplateSpace && context.BaseImage?.PEFile is not null)
+            || context.ResourceDirectory.IsEmpty)
+        {
             return null;
+        }
 
         // Try fitting the data in the original data directory.
         if (TryPatchDataDirectory(context, context.ResourceDirectory, DataDirectoryIndex.ResourceDirectory))
@@ -619,8 +631,10 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     /// <inheritdoc />
     protected override void CreateResourcesDirectory(BuilderContext context)
     {
-        if (!KeepWin32Resources || context.BaseImage?.PEFile is null)
+        if (!KeepWin32Resources || context.BaseImage is null)
             base.CreateResourcesDirectory(context);
+        else if (context.BaseImage.Resources is { } originalResources)
+            context.ResourceDirectory.AddDirectory(originalResources);
     }
 
     /// <inheritdoc />
@@ -981,7 +995,8 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
     private static bool TryPatchSegment(BuilderContext context, ISegment? segment, uint rva, uint size)
     {
         // Does the RVA physically exist in the PE?
-        if (segment is null
+        if (!context.ReuseTemplateSpace
+            || segment is null
             || !context.TryGetSectionContainingRva(rva, out var section)
             || section.Contents is null)
         {
@@ -1074,6 +1089,8 @@ public class TemplatedPEFileBuilder : PEFileBuilder<TemplatedPEFileBuilder.Build
             VTableTrampolines = new TrampolineTableBuffer(Platform);
             TlsDirectory = image.TlsDirectory;
         }
+
+        internal bool ReuseTemplateSpace { get; set; } = true;
 
         /// <summary>
         /// Gets a collection of sections that were cloned from the template file.

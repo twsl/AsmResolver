@@ -1387,10 +1387,107 @@ namespace AsmResolver.DotNet
 
         private PEFile BuildFile(IPEImageBuilder imageBuilder, IPEFileBuilder fileBuilder)
         {
+            ValidateFileBuilder(fileBuilder);
+            return ToPEImage(imageBuilder).ToPEFile(fileBuilder);
+        }
+
+        private void ValidateFileBuilder(IPEFileBuilder fileBuilder)
+        {
             if (this is SerializedModuleDefinition { MixedModeSource: not null } && fileBuilder is ManagedPEFileBuilder)
                 throw new NotSupportedException("Writing a mixed-mode module requires a file builder that preserves its original PE sections.");
+        }
 
-            return ToPEImage(imageBuilder).ToPEFile(fileBuilder);
+        /// <summary>Writes the module using a configured writer pipeline.</summary>
+        /// <param name="outputStream">The stream receiving the PE file.</param>
+        /// <param name="options">The options governing the complete write.</param>
+        public void WriteWithOptions(Stream outputStream, ModuleWriteOptions options)
+        {
+            if (options is null)
+                throw new ArgumentNullException(nameof(options));
+
+            var writer = new BinaryStreamWriter(outputStream);
+            var context = new ModuleWriteContext(this, outputStream, options);
+            var operations = options.Operations;
+            operations.Notify(WriterOperation.WriteModule, true, context);
+            options.ReportProgress(0);
+
+            var signer = options.StrongNameSigner;
+            bool addCheckSum = options.AddCheckSum;
+            if ((signer is not null || addCheckSum)
+                && (!outputStream.CanRead || !outputStream.CanWrite || !outputStream.CanSeek))
+            {
+                throw new ArgumentException("Signing and checksum calculation require a readable, writable and seekable stream.",
+                    nameof(outputStream));
+            }
+
+            operations.Notify(WriterOperation.CreateImage, true, context);
+            var result = BuildPEImage(options.ImageBuilder, true);
+            var image = result.ConstructedImage!;
+            context.Image = image;
+            context.TokenMapping = result.TokenMapping;
+            operations.Notify(WriterOperation.CreateImage, false, context);
+            options.ReportProgress(0.25);
+
+            if (options.WriteSymbols is { } writeSymbols)
+            {
+                operations.Notify(WriterOperation.WriteSymbols, true, context);
+                writeSymbols(context);
+                operations.Notify(WriterOperation.WriteSymbols, false, context);
+            }
+
+            ValidateFileBuilder(options.FileBuilder);
+            operations.Notify(WriterOperation.CreateFile, true, context);
+            var file = image.ToPEFile(options.FileBuilder);
+            context.File = file;
+            operations.Notify(WriterOperation.CreateFile, false, context);
+            options.ReportProgress(0.5);
+
+            var fileOptions = options.FileWriteOptions ?? file.WriteOptions;
+            addCheckSum |= file.AddCheckSum;
+            operations.Notify(WriterOperation.WriteFile, true, context);
+            file.Write(writer, fileOptions, false);
+            ulong imageLength = writer.Offset;
+            operations.Notify(WriterOperation.WriteFile, false, context);
+            options.ReportProgress(0.75);
+
+            if (signer is not null)
+            {
+                operations.Notify(WriterOperation.SignStrongName, true, context);
+                var hashAlgorithm = Assembly?.HashAlgorithm;
+                if (hashAlgorithm is null or PE.DotNet.Metadata.Tables.AssemblyHashAlgorithm.None)
+                    hashAlgorithm = PE.DotNet.Metadata.Tables.AssemblyHashAlgorithm.Sha1;
+                // The pipeline writes the checksum itself after signing when requested.
+                signer.SignImage(outputStream, hashAlgorithm.Value, false);
+                writer.Offset = imageLength;
+                operations.Notify(WriterOperation.SignStrongName, false, context);
+            }
+
+            if (addCheckSum)
+            {
+                operations.Notify(WriterOperation.WritePECheckSum, true, context);
+                file.WriteCheckSum(writer, imageLength, fileOptions);
+                operations.Notify(WriterOperation.WritePECheckSum, false, context);
+            }
+
+            operations.Notify(WriterOperation.WriteModule, false, context);
+            options.ReportProgress(1);
+        }
+
+        /// <summary>
+        /// Rebuilds the module with independently configured image and file builders and serialization callbacks.
+        /// </summary>
+        /// <param name="outputStream">The stream receiving the PE file.</param>
+        /// <param name="imageBuilder">The builder for the intermediate PE image.</param>
+        /// <param name="fileBuilder">The builder for the PE file layout.</param>
+        /// <param name="writeOptions">Callbacks for this file serialization.</param>
+        public void Write(
+            Stream outputStream,
+            IPEImageBuilder imageBuilder,
+            IPEFileBuilder fileBuilder,
+            WriterOptions<PEFileWriterContext> writeOptions)
+        {
+            var file = BuildFile(imageBuilder, fileBuilder);
+            file.Write(new BinaryStreamWriter(outputStream), writeOptions);
         }
 
         /// <summary>
@@ -1429,7 +1526,10 @@ namespace AsmResolver.DotNet
         /// <exception cref="MetadataBuilderException">
         /// Occurs when the construction of the PE image failed completely.
         /// </exception>
-        public PEImage ToPEImage(IPEImageBuilder imageBuilder, bool throwOnNonFatalError)
+        public PEImage ToPEImage(IPEImageBuilder imageBuilder, bool throwOnNonFatalError) =>
+            BuildPEImage(imageBuilder, throwOnNonFatalError).ConstructedImage!;
+
+        private PEImageBuildResult BuildPEImage(IPEImageBuilder imageBuilder, bool throwOnNonFatalError)
         {
             var result = imageBuilder.CreateImage(this);
 
@@ -1446,7 +1546,7 @@ namespace AsmResolver.DotNet
             if (result.HasFailed)
                 throw new MetadataBuilderException("Construction of the PE image failed.");
 
-            return result.ConstructedImage;
+            return result;
         }
     }
  }
