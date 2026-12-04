@@ -32,13 +32,26 @@ namespace AsmResolver.PE.DotNet.StrongName
         public WriterOptions<StrongNameWriterContext> Options { get; set; } = new();
 
         /// <summary>
-        /// Finalizes a delay-signed PE image.
+        /// Finalizes a delay-signed PE image and updates its PE checksum.
         /// </summary>
         /// <param name="imageStream">The stream containing the image to sign.</param>
         /// <param name="hashAlgorithm">The hashing algorithm to use.</param>
         /// <exception cref="BadImageFormatException">Occurs when the image does not contain a valid .NET image.</exception>
         /// <exception cref="ArgumentException">Occurs when the image does not contain a strong name directory of the right size.</exception>
-        public void SignImage(Stream imageStream, AssemblyHashAlgorithm hashAlgorithm)
+        public void SignImage(Stream imageStream, AssemblyHashAlgorithm hashAlgorithm) =>
+            SignImage(imageStream, hashAlgorithm, true);
+
+        /// <summary>
+        /// Finalizes a delay-signed PE image.
+        /// </summary>
+        /// <param name="imageStream">The stream containing the image to sign.</param>
+        /// <param name="hashAlgorithm">The hashing algorithm to use.</param>
+        /// <param name="updateChecksum">
+        /// <c>true</c> to recalculate and write the PE checksum after applying the signature, <c>false</c> otherwise.
+        /// </param>
+        /// <exception cref="BadImageFormatException">Occurs when the image does not contain a valid .NET image.</exception>
+        /// <exception cref="ArgumentException">Occurs when the image does not contain a strong name directory of the right size.</exception>
+        public void SignImage(Stream imageStream, AssemblyHashAlgorithm hashAlgorithm, bool updateChecksum)
         {
             var options = Options;
             var context = new StrongNameWriterContext(imageStream, hashAlgorithm);
@@ -75,6 +88,14 @@ namespace AsmResolver.PE.DotNet.StrongName
             // Copy strong name signature into target PE.
             imageStream.Position = (long) strongNameDirectory.Offset;
             imageStream.Write(signature, 0, signature.Length);
+
+            // Signing changes the file bytes, so the checksum must be updated afterwards.
+            if (updateChecksum)
+            {
+                imageStream.Flush();
+                file.CalculateChecksum(imageStream);
+            }
+
             options.Notify(WriterOperation.SignStrongName, false, context);
         }
 
@@ -103,7 +124,7 @@ namespace AsmResolver.PE.DotNet.StrongName
             }
 
             // Zero checksum in optional header.
-            ulong peChecksumOffset = file.OptionalHeader.Offset + 0x40;
+            ulong peChecksumOffset = file.OptionalHeader.Offset + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
             hashBuilder.ZeroRange(new OffsetRange(peChecksumOffset, peChecksumOffset + sizeof(uint)));
 
             // Zero certificate directory entry.

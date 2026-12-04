@@ -4,6 +4,7 @@ using System.Linq;
 using AsmResolver.PE.DotNet;
 using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using AsmResolver.PE.DotNet.StrongName;
 using AsmResolver.PE.File;
 
 namespace AsmResolver.PE.Builder
@@ -25,6 +26,16 @@ namespace AsmResolver.PE.Builder
         where TContext : PEFileBuilderContext
     {
         /// <summary>
+        /// Gets or sets a value indicating whether a PE checksum should be calculated when the file is written.
+        /// </summary>
+        /// <remarks>
+        /// The checksum is calculated over the serialized file and is therefore only valid as long as the file is not
+        /// modified after writing. When strong-name signing the file, use <see cref="StrongNameSigner"/>, which
+        /// recalculates the checksum after applying the signature.
+        /// </remarks>
+        public bool CalculateChecksum { get; set; }
+
+        /// <summary>
         /// Gets or sets the callbacks used by this builder.
         /// </summary>
         public WriterOptions<PEFileBuildWriterContext<TContext>> Options { get; set; } = new();
@@ -35,8 +46,11 @@ namespace AsmResolver.PE.Builder
         /// <inheritdoc />
         public virtual PEFile CreateFile(PEImage image)
         {
-            var peFile = new PEFile { WriteOptions = WriteOptions };
             var context = CreateContext(image);
+            var peFile = CreateOutputFile(context);
+            peFile.WriteOptions = WriteOptions;
+            if (CalculateChecksum)
+                peFile.AddCheckSum = true;
 
             var options = Options;
             var writerContext = new PEFileBuildWriterContext<TContext>(context, peFile);
@@ -58,6 +72,13 @@ namespace AsmResolver.PE.Builder
             options.Notify(WriterOperation.CreateFile, false, writerContext);
             return peFile;
         }
+
+        /// <summary>
+        /// Creates the output file that will receive the sections produced by this builder.
+        /// </summary>
+        /// <param name="context">The builder context.</param>
+        /// <returns>The output file.</returns>
+        protected virtual PEFile CreateOutputFile(TContext context) => new();
 
         /// <summary>
         /// Creates a new context for temporary storage of intermediate values during the construction of a PE image.
@@ -142,6 +163,7 @@ namespace AsmResolver.PE.Builder
             var image = context.Image;
             var header = outputFile.OptionalHeader;
 
+            header.Magic = image.PEKind;
             header.ImageBase = GetImageBase(context, outputFile);
             header.SectionAlignment = GetSectionAlignment(context, outputFile);
             header.FileAlignment = GetFileAlignment(context, outputFile);
@@ -151,7 +173,6 @@ namespace AsmResolver.PE.Builder
 
             outputFile.UpdateHeaders();
 
-            header.Magic = image.PEKind;
             header.MajorLinkerVersion = 0x30;
             header.MinorLinkerVersion = 0;
 
@@ -187,13 +208,8 @@ namespace AsmResolver.PE.Builder
             header.MinorSubsystemVersion = 0;
             header.Win32VersionValue = 0;
             header.SizeOfImage = header.SizeOfImage.Align(header.SectionAlignment);
-            header.SizeOfHeaders = (outputFile.DosHeader.GetPhysicalSize()
-                                    + outputFile.FileHeader.GetPhysicalSize()
-                                    + outputFile.OptionalHeader.GetPhysicalSize()
-                                    + (uint) outputFile.Sections.Count * SectionHeader.SectionHeaderSize)
-                .Align(header.FileAlignment);
 
-            header.CheckSum = 0; // TODO: actually calculate a checksum.
+            header.CheckSum = 0; // Calculated after serialization when requested.
 
             header.SubSystem = image.SubSystem;
             header.DllCharacteristics = image.DllCharacteristics;

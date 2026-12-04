@@ -35,6 +35,10 @@
     </ItemGroup>
 
     <ItemGroup>
+      <None Include="../AsmResolver.PE.Tests/Resources/MixedModeCallIntoNative.exe"
+            Link="Resources/MixedModeCallIntoNative.exe" CopyToOutputDirectory="PreserveNewest" />
+      <None Include="../AsmResolver.PE.Tests/Resources/MixedModeHelloWorld.*.exe"
+            Link="Resources/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
       <None Update="Resources\Manifest.exe">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>

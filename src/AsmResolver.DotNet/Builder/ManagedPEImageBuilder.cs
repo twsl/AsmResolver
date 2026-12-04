@@ -1,8 +1,12 @@
 using System;
 using System.Linq;
 using AsmResolver.DotNet.Code.Native;
+using AsmResolver.DotNet.Serialized;
 using AsmResolver.PE;
+using AsmResolver.PE.DotNet;
+using AsmResolver.PE.DotNet.VTableFixups;
 using AsmResolver.PE.Exports;
+using AsmResolver.PE.File;
 
 namespace AsmResolver.DotNet.Builder
 {
@@ -94,8 +98,9 @@ namespace AsmResolver.DotNet.Builder
             try
             {
                 // Create basic PE image skeleton.
+                var source = (module as SerializedModuleDefinition)?.MixedModeSource;
                 options.Notify(WriterOperation.CreateImageSkeleton, true, new PEImageWriterContext(module, image, tokenMapping));
-                image = new PEImage
+                image = new ModulePEImage(source?.PEFile)
                 {
                     MachineType = module.MachineType,
                     PEKind = module.PEKind,
@@ -117,6 +122,9 @@ namespace AsmResolver.DotNet.Builder
                     context.ErrorListener);
                 image.DotNetDirectory = result.Directory;
                 tokenMapping = result.TokenMapping;
+
+                if (source is not null)
+                    PreserveNativeImage(module, source, image, tokenMapping);
 
                 options.Notify(WriterOperation.BuildManagedDirectory, false, new PEImageWriterContext(module, image, tokenMapping));
 
@@ -169,6 +177,69 @@ namespace AsmResolver.DotNet.Builder
             if (image is not null && completed)
                 options.Notify(WriterOperation.CreateImage, false, new PEImageWriterContext(module, image, tokenMapping));
             return new PEImageBuildResult(image, context.ErrorListener, tokenMapping);
+        }
+
+        private static void PreserveNativeImage(
+            ModuleDefinition module, PEImage source, PEImage image, ITokenMapping tokenMapping)
+        {
+            if (image.MachineType != source.MachineType || image.PEKind != source.PEKind)
+                throw new NotSupportedException("The machine type and PE format of an existing mixed-mode module must match its native code.");
+
+            image.ImageBase = source.ImageBase;
+            image.TlsDirectory = source.TlsDirectory;
+            image.LoadConfiguration = source.LoadConfiguration;
+            image.Exports = source.Exports;
+
+            foreach (var import in source.Imports)
+                image.Imports.Add(import);
+            foreach (var relocation in source.Relocations)
+                image.Relocations.Add(relocation);
+
+            var original = source.DotNetDirectory!;
+            var directory = image.DotNetDirectory!;
+            if (directory.VTableFixups is { Count: > 0 })
+                throw new NotSupportedException("Adding managed exports to an existing mixed-mode module is not supported.");
+
+            directory.MajorRuntimeVersion = original.MajorRuntimeVersion;
+            directory.MinorRuntimeVersion = original.MinorRuntimeVersion;
+            if ((directory.Flags & DotNetDirectoryFlags.NativeEntryPoint) != 0)
+                directory.EntryPoint = original.EntryPoint;
+
+            directory.CodeManagerTable = original.CodeManagerTable;
+            directory.ExportAddressTable = original.ExportAddressTable;
+            directory.ManagedNativeHeader = original.ManagedNativeHeader;
+
+            if (original.VTableFixups is not { Count: > 0 } fixups)
+                return;
+
+            var rebuiltFixups = new VTableFixupsDirectory();
+            rebuiltFixups.UpdateOffsets(new RelocationParameters(fixups.Offset, fixups.Rva));
+            foreach (var fixup in fixups)
+            {
+                var rebuilt = new VTableFixup(fixup.Tokens.Type);
+                rebuilt.Tokens.UpdateOffsets(new RelocationParameters(fixup.Tokens.Offset, fixup.Tokens.Rva));
+                foreach (var token in fixup.Tokens)
+                {
+                    if (!module.TryLookupMember(token, out var member)
+                        || !tokenMapping.TryGetNewToken(member, out var newToken))
+                    {
+                        throw new InvalidOperationException($"VTable fixup references a missing member ({token}).");
+                    }
+
+                    rebuilt.Tokens.Add(newToken);
+                }
+
+                rebuiltFixups.Add(rebuilt);
+            }
+
+            directory.VTableFixups = rebuiltFixups;
+        }
+
+        private sealed class ModulePEImage : PEImage
+        {
+            public ModulePEImage(PEFile? file) => PEFile = file;
+
+            public override PEFile? PEFile { get; }
         }
     }
 }

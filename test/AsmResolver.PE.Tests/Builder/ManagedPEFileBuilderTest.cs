@@ -52,6 +52,22 @@ namespace AsmResolver.PE.Tests.Builder
                 .RebuildAndRun(peFile, "HelloWorld", "Hello World!\n");
         }
 
+        [Fact]
+        public void CalculateChecksumProducesValidChecksum()
+        {
+            var image = PEImage.FromBytes(Properties.Resources.HelloWorld, TestReaderParameters);
+            var file = new ManagedPEFileBuilder { CalculateChecksum = true }.CreateFile(image);
+
+            using var stream = new MemoryStream();
+            file.Write(stream);
+            byte[] bytes = stream.ToArray();
+            long checksumOffset = (long) file.OptionalHeader.Offset
+                + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
+
+            Assert.NotEqual(0u, file.OptionalHeader.CheckSum);
+            Assert.Equal(PEChecksumTestUtils.Calculate(bytes, checksumOffset), file.OptionalHeader.CheckSum);
+        }
+
         [SkippableFact]
         public void HelloWorldX86ToX64()
         {

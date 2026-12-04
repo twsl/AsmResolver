@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using AsmResolver.IO;
+using AsmResolver.Tests;
 using AsmResolver.Tests.Runners;
 using Xunit;
 
@@ -15,6 +16,77 @@ namespace AsmResolver.PE.File.Tests
         public PEFileTest(TemporaryDirectoryFixture fixture)
         {
             _fixture = fixture;
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(5)]
+        [InlineData(17)]
+        [InlineData(8191)]
+        [InlineData(8192)]
+        [InlineData(8193)]
+        public void CalculateChecksumMatchesDnlibReference(int overlayLength)
+        {
+            byte[] original = Properties.Resources.HelloWorld;
+            byte[] overlay = Enumerable.Range(1, overlayLength).Select(x => (byte) x).ToArray();
+            byte[] bytes = original.Concat(overlay).ToArray();
+            var file = PEFile.FromBytes(original);
+            long checksumOffset = (long) file.OptionalHeader.Offset
+                + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
+
+            // The old checksum value should be ignored.
+            BitConverter.GetBytes(0x12345678u).CopyTo(bytes, (int) checksumOffset);
+
+            using var stream = new MemoryStream(bytes);
+            stream.Position = 7;
+
+            uint actual = file.CalculateChecksum(stream);
+            byte[] result = stream.ToArray();
+
+            Assert.Equal(7, stream.Position);
+            Assert.Equal(bytes.Length, result.Length);
+            Assert.Equal(actual, BitConverter.ToUInt32(result, (int) checksumOffset));
+            Assert.Equal(PEChecksumTestUtils.Calculate(result, checksumOffset), actual);
+        }
+
+        [Fact]
+        public void CalculateChecksumHandlesShortReads()
+        {
+            byte[] original = Properties.Resources.HelloWorld;
+            byte[] bytes = original.Concat(new byte[] { 1, 2, 3, 4, 5 }).ToArray();
+            var file = PEFile.FromBytes(original);
+            long checksumOffset = (long) file.OptionalHeader.Offset
+                + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
+
+            using var stream = new ShortReadMemoryStream(bytes, 3);
+            uint actual = file.CalculateChecksum(stream);
+
+            Assert.Equal(PEChecksumTestUtils.Calculate(stream.ToArray(), checksumOffset), actual);
+        }
+
+        [Fact]
+        public void CalculateChecksumRequiresReadableWritableSeekableStream()
+        {
+            var file = PEFile.FromBytes(Properties.Resources.HelloWorld);
+            using var stream = new MemoryStream(Properties.Resources.HelloWorld, writable: false);
+            Assert.Throws<ArgumentException>(() => file.CalculateChecksum(stream));
+        }
+
+        [Fact]
+        public void CalculateChecksumRejectsStreamWithoutChecksumField()
+        {
+            var file = PEFile.FromBytes(Properties.Resources.HelloWorld);
+            using var stream = new MemoryStream();
+            Assert.Throws<ArgumentException>(() => file.CalculateChecksum(stream));
+        }
+
+        private sealed class ShortReadMemoryStream(byte[] buffer, int maxReadSize) : MemoryStream(buffer)
+        {
+            public override int Read(byte[] destination, int offset, int count) =>
+                base.Read(destination, offset, Math.Min(count, maxReadSize));
         }
 
         [Fact]

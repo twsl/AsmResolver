@@ -89,6 +89,16 @@ namespace AsmResolver.PE.File
         }
 
         /// <summary>
+        /// Creates a copy of the provided DOS header.
+        /// </summary>
+        /// <param name="header">The header to copy.</param>
+        public DosHeader(DosHeader header)
+            : this(header._stub)
+        {
+            NextHeaderOffset = header.NextHeaderOffset;
+        }
+
+        /// <summary>
         /// Creates a new DOS header with the provided contents.
         /// </summary>
         /// <param name="stub">The raw contents of the header.</param>

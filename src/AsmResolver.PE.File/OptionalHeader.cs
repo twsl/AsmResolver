@@ -11,6 +11,11 @@ namespace AsmResolver.PE.File
     public class OptionalHeader : SegmentBase
     {
         /// <summary>
+        /// Indicates the offset of the CheckSum field in the optional header.
+        /// </summary>
+        public const uint OptionalHeaderCheckSumFieldOffset = 0x40;
+
+        /// <summary>
         /// Indicates the offset of the SizeOfImage field in the optional header.
         /// </summary>
         public const uint OptionalHeaderSizeOfImageFieldOffset = 56;
