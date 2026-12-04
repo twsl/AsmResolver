@@ -613,6 +613,112 @@ namespace AsmResolver.PE.File
         public void Write(Stream stream) => Write(new BinaryStreamWriter(stream));
 
         /// <summary>
+        /// Calculates the checksum of the PE file as it is stored in the provided stream, writes it into the optional
+        /// header of the stream, and updates the <see cref="OptionalHeader.CheckSum"/> property.
+        /// </summary>
+        /// <param name="stream">The stream containing the serialized PE file.</param>
+        /// <returns>The calculated checksum.</returns>
+        /// <remarks>
+        /// <para>
+        /// The checksum is calculated over the entire stream, including any data appended after the last section, using
+        /// the same algorithm as Windows' <c>CheckSumMappedFile</c> function. The checksum field itself is treated as
+        /// zero.
+        /// </para>
+        /// <para>
+        /// The offsets in this PE file must reflect the contents of the stream. When the image is strong-name signed,
+        /// call this method after applying the signature, as signing changes the file bytes. <c>StrongNameSigner</c>
+        /// does this automatically.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="ArgumentNullException">Occurs when <paramref name="stream"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">
+        /// Occurs when the stream does not support reading, writing and seeking, or when the stream does not contain a
+        /// valid checksum field.
+        /// </exception>
+        public uint UpdateChecksum(Stream stream)
+        {
+            if (stream is null)
+                throw new ArgumentNullException(nameof(stream));
+            if (!stream.CanRead || !stream.CanWrite || !stream.CanSeek)
+                throw new ArgumentException("The stream must support reading, writing and seeking.", nameof(stream));
+
+            long fileLength = stream.Length;
+            long checksumOffset = (long) OptionalHeader.Offset + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
+            if (checksumOffset < 0 || checksumOffset + sizeof(uint) > fileLength)
+                throw new ArgumentException("The stream does not contain a valid PE checksum field.", nameof(stream));
+
+            long originalPosition = stream.Position;
+            try
+            {
+                stream.Flush();
+                stream.Position = 0;
+
+                uint sum = 0;
+                var buffer = new byte[8192];
+                long offset = 0;
+
+                while (offset < fileLength)
+                {
+                    int count = (int) Math.Min(buffer.Length, fileLength - offset);
+                    ReadExactly(stream, buffer, count);
+
+                    // The checksum field is hashed as zeroes.
+                    long fieldStart = Math.Max(checksumOffset, offset);
+                    long fieldEnd = Math.Min(checksumOffset + sizeof(uint), offset + count);
+                    if (fieldStart < fieldEnd)
+                        Array.Clear(buffer, (int) (fieldStart - offset), (int) (fieldEnd - fieldStart));
+
+                    // Every buffer is an even number of bytes, except potentially the last one. The last byte of an
+                    // odd-sized file is hashed as the low byte of a 16-bit word, matching CheckSumMappedFile.
+                    for (int i = 0; i + 1 < count; i += 2)
+                    {
+                        sum += (uint) (buffer[i] | (buffer[i + 1] << 8));
+                        sum = (sum & 0xFFFF) + (sum >> 16);
+                    }
+
+                    if ((count & 1) != 0)
+                    {
+                        sum += buffer[count - 1];
+                        sum = (sum & 0xFFFF) + (sum >> 16);
+                    }
+
+                    offset += count;
+                }
+
+                sum = (sum & 0xFFFF) + (sum >> 16);
+                sum = (sum & 0xFFFF) + (sum >> 16);
+
+                ulong checksum = (ulong) sum + (ulong) fileLength;
+                uint result = (uint) checksum + (uint) (checksum >> 32);
+
+                stream.Position = checksumOffset;
+                stream.WriteByte((byte) result);
+                stream.WriteByte((byte) (result >> 8));
+                stream.WriteByte((byte) (result >> 16));
+                stream.WriteByte((byte) (result >> 24));
+
+                OptionalHeader.CheckSum = result;
+                return result;
+            }
+            finally
+            {
+                stream.Position = originalPosition;
+            }
+        }
+
+        private static void ReadExactly(Stream stream, byte[] buffer, int count)
+        {
+            int offset = 0;
+            while (offset < count)
+            {
+                int read = stream.Read(buffer, offset, count - offset);
+                if (read == 0)
+                    throw new EndOfStreamException();
+                offset += read;
+            }
+        }
+
+        /// <summary>
         /// Writes the PE file to the provided output stream.
         /// </summary>
         /// <param name="writer">The output stream to write to.</param>

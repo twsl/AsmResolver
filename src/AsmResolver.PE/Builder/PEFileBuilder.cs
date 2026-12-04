@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using AsmResolver.PE.DotNet;
 using AsmResolver.PE.DotNet.Metadata;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using AsmResolver.PE.DotNet.StrongName;
 using AsmResolver.PE.File;
 
 namespace AsmResolver.PE.Builder
@@ -24,6 +26,16 @@ namespace AsmResolver.PE.Builder
     public abstract class PEFileBuilder<TContext> : IPEFileBuilder
         where TContext : PEFileBuilderContext
     {
+        /// <summary>
+        /// Gets or sets a value indicating whether a PE checksum should be calculated when the file is built.
+        /// </summary>
+        /// <remarks>
+        /// The checksum is calculated over the serialized file and is therefore only valid as long as the file is not
+        /// modified after building. When strong-name signing the file, use
+        /// <see cref="StrongNameSigner"/>, which recalculates the checksum after applying the signature.
+        /// </remarks>
+        public bool CalculateChecksum { get; set; }
+
         /// <inheritdoc />
         public virtual PEFile CreateFile(PEImage image)
         {
@@ -37,7 +49,17 @@ namespace AsmResolver.PE.Builder
 
             ComputeHeaderFields(context, peFile);
 
+            if (CalculateChecksum)
+                ComputeChecksum(peFile);
+
             return peFile;
+        }
+
+        private static void ComputeChecksum(PEFile peFile)
+        {
+            using var stream = new MemoryStream();
+            peFile.Write(stream);
+            peFile.UpdateChecksum(stream);
         }
 
         /// <summary>
@@ -176,7 +198,7 @@ namespace AsmResolver.PE.Builder
             header.Win32VersionValue = 0;
             header.SizeOfImage = header.SizeOfImage.Align(header.SectionAlignment);
 
-            header.CheckSum = 0; // TODO: actually calculate a checksum.
+            header.CheckSum = 0; // Calculated after serialization when requested.
 
             header.SubSystem = image.SubSystem;
             header.DllCharacteristics = image.DllCharacteristics;

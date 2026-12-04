@@ -294,14 +294,42 @@ public class MixedModeWritingTest(TemporaryDirectoryFixture fixture) : IClassFix
         };
 
         using var output = new MemoryStream();
-        module.Write(output, new ManagedPEImageBuilder(factory));
+        module.Write(output,
+            new ManagedPEImageBuilder(factory),
+            new TemplatedPEFileBuilder { CalculateChecksum = true });
         var unsigned = PEImage.FromBytes(output.ToArray()).DotNetDirectory!.StrongName!;
         Assert.All(unsigned.ToArray(), value => Assert.Equal(0, value));
 
         new StrongNameSigner(key).SignImage(output, assembly.HashAlgorithm);
-        var signed = PEImage.FromBytes(output.ToArray());
+        byte[] signedBytes = output.ToArray();
+        var signed = PEImage.FromBytes(signedBytes);
         Assert.NotEqual(unsigned.ToArray(), signed.DotNetDirectory!.StrongName!.ToArray());
         Assert.Equal(assembly.PublicKey, ModuleDefinition.FromImage(signed).Assembly!.PublicKey);
+
+        // Signing changes the file bytes, so the checksum must be updated after the signature is applied.
+        Assert.Equal(
+            PEChecksumTestUtils.Calculate(signedBytes, (long) signed.PEFile!.OptionalHeader.Offset
+                + OptionalHeader.OptionalHeaderCheckSumFieldOffset),
+            signed.PEFile.OptionalHeader.CheckSum);
+    }
+
+    [Fact]
+    public void CalculateChecksumWhenRebuildingMixedModeModule()
+    {
+        var source = PEImage.FromFile(SamplePath);
+        var module = ModuleDefinition.FromImage(source);
+
+        using var output = new MemoryStream();
+        module.Write(output,
+            new ManagedPEImageBuilder(MetadataBuilderFlags.PreserveMethodDefinitionIndices),
+            new TemplatedPEFileBuilder { CalculateChecksum = true });
+
+        byte[] bytes = output.ToArray();
+        var rebuilt = PEImage.FromBytes(bytes);
+        long checksumOffset = (long) rebuilt.PEFile!.OptionalHeader.Offset
+            + OptionalHeader.OptionalHeaderCheckSumFieldOffset;
+        Assert.NotEqual(0u, rebuilt.PEFile.OptionalHeader.CheckSum);
+        Assert.Equal(PEChecksumTestUtils.Calculate(bytes, checksumOffset), rebuilt.PEFile.OptionalHeader.CheckSum);
     }
 
     [Fact]
